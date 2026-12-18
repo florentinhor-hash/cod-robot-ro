@@ -1,59 +1,83 @@
-import os, re, json, time, urllib.request, urllib.parse
+import os, re, json, time, urllib.request, urllib.parse, base64
 import xml.etree.ElementTree as ET
 
 SB_HOST = ".".join(["rjendrxurakluchkkyci", "supabase", "co"])
 SB_URL = f"https://{SB_HOST}/rest/v1/rpc/ingest_robot_data"
 SB_KEY = "sb_publishable_HmanUxarB2KyqGgv44yz0w_La1luB3G"
-GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
+GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
 BING_HOST = ".".join(["www", "bing", "com"])
+G_HOST = ".".join(["generativelanguage", "googleapis", "com"])
 
 RSS_FEEDS = [
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:publi24.ro/anunturi/servicii "074" OR "075" OR "072"'),
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:lajumate.ro "074" OR "075" OR "072" instalator OR electrician'),
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:anuntul.ro "072" OR "073" OR "074" instalator OR electrician OR auto'),
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"074" OR "075" instalator desfundare Iasi OR Bucuresti OR Cluj'),
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"074" OR "072" electrician centrale termice Iasi OR Bucuresti'),
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"074" OR "075" service auto tractari Iasi OR Bucuresti OR Brasov'),
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"074" OR "075" manichiura frizerie cosmetica Iasi OR Bucuresti'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:publi24.ro/anunturi/servicii instalator OR desfundare'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:publi24.ro/anunturi/servicii electrician OR centrale'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:publi24.ro/anunturi/servicii auto OR tractari'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:lajumate.ro instalator OR electrician OR mecanic'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:anuntul.ro instalator OR electrician OR deblocari'),
     f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:facebook.com "caut instalator" OR "caut electrician"'),
     f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:facebook.com "caut mecanic" OR "caut apartament de inchiriat"'),
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:facebook.com "recomandati un instalator" OR "recomandati un electrician"'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:facebook.com "recomandati un instalator" OR "caut manichiura"'),
 ]
 
-def fetch_text(url):
+def fetch_text(url, timeout=15):
     req = urllib.request.Request(url, headers={
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ro-RO,ro;q=0.9"
     })
-    with urllib.request.urlopen(req, timeout=20) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read().decode("utf-8", errors="ignore")
+
+def decode_bing_url(link):
+    if "https://bing.com" in link and "u=a1" in link:
+        try:
+            part = link.split("u=a1")[1].split("&")[0]
+            pad = "=" * ((4 - len(part) % 4) % 4)
+            return base64.urlsafe_b64decode(part + pad).decode("utf-8", errors="ignore")
+        except Exception:
+            pass
+    return link
 
 def clean_phone(text):
     m = re.findall(r"(?:\+4|004)?(07\d{2}[\s.\-/]?\d{3}[\s.\-/]?\d{3})", text or "")
-    if not m:
-        return ""
-    digits = re.sub(r"\D", "", m.pop(0))
-    return digits if len(digits) == 10 and digits.startswith("07") else ""
+    for raw in m:
+        digits = re.sub(r"\D", "", raw)
+        if len(digits) == 10 and digits.startswith("07") and digits != "0700000000":
+            return digits
+    return ""
+
+def get_working_gemini_url():
+    list_url = f"https://{G_HOST}/v1beta/models?key={GEMINI_KEY}"
+    try:
+        data = json.loads(fetch_text(list_url, timeout=15))
+        for m in data.get("models", list()):
+            name = m.get("name", "")
+            methods = m.get("supportedGenerationMethods", list())
+            if "generateContent" in methods and "flash" in name.lower():
+                print("Model Gemini activ gasit:", name)
+                return f"https://{G_HOST}/v1beta/{name}:generateContent?key={GEMINI_KEY}"
+    except Exception as e:
+        print("ListModels err:", e)
+    return f"https://{G_HOST}/v1beta/models/gemini-1.5-flash-latest:generateContent?key={GEMINI_KEY}"
 
 def ask_gemini(text_batch):
     if not GEMINI_KEY:
         print("EROARE: Lipseste GEMINI_API_KEY!")
         return list()
-    g_host = ".".join(["generativelanguage", "googleapis", "com"])
-    url = f"https://{g_host}/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_KEY}"
+    url = get_working_gemini_url()
     prompt = (
         "Analizează această listă de anunțuri/postări din România. Returnează STRICT un JSON array valid (fără ```json):\n"
         '[{"idx":0,"kind":"CLIENT"|"PRO"|"SKIP","domain":"Servicii|Beauty|Auto|Shop|Chirii","cat":"subcategorie","city":"Orașul (default Iași)","name":"nume firma/om","phone":"07xxxxxxxx daca apare","desc":"rezumat scurt","budget":0}]\n'
         "Reguli:\n"
         "- kind='CLIENT' dacă autorul CAUTĂ să angajeze/cumpere/închirieze ceva.\n"
         "- kind='PRO' dacă autorul OFERĂ servicii/lucrări/meserie (instalator, electrician, auto, salon etc.).\n"
-        "- Extrage numărul de telefon 07xxxxxxxx din text dacă există!\n\n"
+        "- Păstrează numărul de telefon 07xxxxxxxx dacă este specificat la tel:!\n\n"
         + text_batch
     )
     body = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
     req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=35) as r:
+        with urllib.request.urlopen(req, timeout=40) as r:
             res = json.loads(r.read().decode("utf-8"))
             raw = res.get("candidates").pop(0).get("content").get("parts").pop(0).get("text").strip()
             raw = re.sub(r"^```json|```$", "", raw, flags=re.M).strip()
@@ -91,21 +115,27 @@ def run():
         try:
             xml_data = fetch_text(feed_url)
             root = ET.fromstring(xml_data)
-            for item in root.findall(".//item")[:10]:
+            for item in root.findall(".//item")[:7]:
                 title = (item.findtext("title") or "").strip()
                 desc = (item.findtext("description") or "").strip()
-                link = (item.findtext("link") or "").strip()
+                real_link = decode_bing_url((item.findtext("link") or "").strip())
                 full_txt = f"{title} - {desc}"
                 ph = clean_phone(full_txt)
-                src = "FB" if "facebook.com" in link else ("OLX" if "olx.ro" in link else "WEB")
-                items.append({"src": src, "url": link, "text": full_txt, "phone": ph})
+                if not ph and any(d in real_link for d in ["publi24.ro", "lajumate.ro", "anuntul.ro"]):
+                    try:
+                        page_html = fetch_text(real_link, timeout=8)
+                        ph = clean_phone(page_html)
+                    except Exception:
+                        pass
+                src = "FB" if "facebook.com" in real_link else ("PUBLI24" if "publi24.ro" in real_link else "WEB")
+                items.append({"src": src, "url": real_link, "text": full_txt, "phone": ph})
         except Exception as e:
             print("RSS err:", e)
-        time.sleep(1)
+        time.sleep(0.5)
 
     seen = set()
-    unique = [x for x in items if x["url"] and not (x["url"] in seen or seen.add(x["url"]))][:50]
-    print(f"Total gasite din RSS: {len(unique)} | Cu telefon direct: {sum(1 for x in unique if x['phone'])}")
+    unique = [x for x in items if x["url"] and not (x["url"] in seen or seen.add(x["url"]))][:45]
+    print(f"Total gasite: {len(unique)} | Cu telefon direct: {sum(1 for x in unique if x['phone'])}")
     if not unique:
         return
 
