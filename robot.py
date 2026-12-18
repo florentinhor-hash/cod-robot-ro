@@ -1,4 +1,4 @@
-import os, re, json, time, urllib.request, urllib.parse, base64
+import os, re, json, time, urllib.request, urllib.parse
 import xml.etree.ElementTree as ET
 
 SB_HOST = ".".join(["rjendrxurakluchkkyci", "supabase", "co"])
@@ -6,56 +6,38 @@ SB_URL = f"https://{SB_HOST}/rest/v1/rpc/ingest_robot_data"
 SB_KEY = "sb_publishable_HmanUxarB2KyqGgv44yz0w_La1luB3G"
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
-BING_HOST = ".".join(["www", "bing", "com"])
 G_HOST = ".".join(["generativelanguage", "googleapis", "com"])
-REDDIT_HOST = ".".join(["old", "reddit", "com"])
+GNEWS_HOST = ".".join(["news", "google", "com"])
+PULLPUSH_HOST = ".".join(["api", "pullpush", "io"])
+ANUNTUL_HOST = ".".join(["www", "anuntul", "ro"])
+LAJUMATE_HOST = ".".join(["lajumate", "ro"])
 
 REDDIT_SUBS = ["Romania", "iasi", "bucuresti", "cluj", "timisoara", "AutoRO"]
 
-# Cautari scurte (exact formatul care a adus 50 rezultate mai devreme)
-CLIENT_QUERIES = [
-    'site:facebook.com "caut instalator"',
-    'site:facebook.com "caut electrician"',
-    'site:facebook.com "caut mecanic"',
-    'site:facebook.com "recomandati instalator"',
-    'site:facebook.com "caut apartament de inchiriat"',
-    'site:facebook.com "caut manichiura"',
-    'site:olx.ro "cumpar urgent"',
-    'site:publi24.ro "cumpar"',
-    'site:anuntul.ro "cumpar"',
-    '"caut instalator" Iasi OR Bucuresti OR Cluj',
-    '"caut electrician" Iasi OR Bucuresti OR Cluj',
-    '"caut chirie" Iasi OR Bucuresti OR Cluj',
+GNEWS_QUERIES = [
+    '"caut instalator" OR "caut electrician"',
+    '"caut mecanic" OR "recomandati service auto"',
+    '"caut echipa renovari" OR "caut zugrav" OR "caut mester"',
+    '"caut apartament de inchiriat" OR "caut garsoniera"',
+    '"caut manichiura" OR "recomandati salon" OR "caut frizer"',
+    '"cumpar urgent" OR "caut sa cumpar" Romania',
+    'site:facebook.com "caut instalator" OR "caut electrician"',
+    'site:facebook.com "caut apartament" OR "caut mecanic"',
 ]
 
-def fetch_text(url, is_reddit=False, timeout=15):
-    ua = "python:cod-robot-ro:v1.0 (by /u/cod_robot)" if is_reddit else "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
+DIRECT_BUY_PAGES = [
+    ("ANUNTUL", f"https://{ANUNTUL_HOST}/anunturi-cumparari/"),
+    ("ANUNTUL", f"https://{ANUNTUL_HOST}/anunturi-prestari-servicii/toate/judetul-iasi/iasi"),
+    ("LAJUMATE", f"https://{LAJUMATE_HOST}/anunturi/servicii/in/iasi"),
+]
+
+def fetch_text(url, timeout=15):
     req = urllib.request.Request(url, headers={
-        "User-Agent": ua,
-        "Accept-Language": "ro-RO,ro;q=0.9"
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+        "Accept": "*/*"
     })
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read().decode("utf-8", errors="ignore")
-
-def decode_bing_url(link):
-    if "bing.com" in link and "u=a1" in link:
-        try:
-            part = link.split("u=a1")[1].split("&")[0]
-            pad = "=" * ((4 - len(part) % 4) % 4)
-            return base64.urlsafe_b64decode(part + pad).decode("utf-8", errors="ignore")
-        except Exception:
-            pass
-    return link
-
-def detect_source(url):
-    u = url.lower()
-    if "facebook.com" in u: return "FB"
-    if "olx.ro" in u: return "OLX"
-    if "publi24.ro" in u: return "PUBLI24"
-    if "lajumate.ro" in u: return "LAJUMATE"
-    if "anuntul.ro" in u: return "ANUNTUL"
-    if "reddit.com" in u: return "REDDIT"
-    return "WEB"
 
 def clean_phone(text):
     m = re.findall(r"(?:\+4|004)?(07\d{2}[\s.\-/]?\d{3}[\s.\-/]?\d{3})", text or "")
@@ -67,12 +49,9 @@ def clean_phone(text):
 
 def fallback_clients(unique):
     out = list()
-    buy_words = ["caut ", "recomandati", "recomandați", "am nevoie", "cautam", "căutăm", "cumpar", "cumpăr", "unde gasesc", "unde găsesc", "stie cineva", "știe cineva"]
-    sell_words = ["ofer servicii", "executam", "executăm", "preturi mici", "prețuri mici", "vindem", "inchiriez apartament", "închiriez apartament"]
+    buy_words = ["caut", "recomand", "nevoie", "cumpar", "cumpăr", "gasesc", "găsesc", "stie cineva", "știe cineva", "unde ", "cat costa", "cât costă", "chirie", "inchiriat", "închiriat"]
     for i, x in enumerate(unique):
         low = x["text"].lower()
-        if any(s in low for s in sell_words):
-            continue
         if not any(b in low for b in buy_words):
             continue
         city = "Iași"
@@ -82,7 +61,7 @@ def fallback_clients(unique):
                 break
         domain = "Servicii"
         cat = "Cerere Servicii"
-        if any(w in low for w in ["apartament", "garsonier", "chirie", "camera"]):
+        if any(w in low for w in ["apartament", "garsonier", "chirie", "camera", "imobiliar"]):
             domain, cat = "Chirii", "Caut Chirie"
         elif any(w in low for w in ["auto", "mecanic", "masina", "mașină", "piesa", "anvelope", "tractar"]):
             domain, cat = "Auto", "Auto & Piese"
@@ -109,8 +88,8 @@ def ask_gemini_clients(text_batch, unique):
         return fallback_clients(unique)
     url = f"https://{G_HOST}/v1/models/gemini-2.5-flash:generateContent?key={GEMINI_KEY}"
     prompt = (
-        "Ești un filtru strict de CERERI DE CUMPĂRARE din România. Analizează lista de mai jos și extrage DOAR postările în care o persoană CAUTĂ să cumpere un produs, să închirieze ceva sau să angajeze un serviciu/meșter.\n"
-        "Ignoră complet reclamele, firmele sau oamenii care vând/oferă ceva!\n"
+        "Ești un filtru de CERERI DE CUMPĂRARE / SERVICII din România. Extrage postările în care cineva CAUTĂ un meșter, un serviciu, o chirie, o recomandare sau vrea să cumpere ceva.\n"
+        "Ignoră știrile politice sau reclamele firmelor!\n"
         "Returnează STRICT un JSON array valid (fără ```json):\n"
         '[{"idx":0,"kind":"CLIENT","domain":"Servicii|Beauty|Auto|Shop|Chirii","cat":"subcategorie","city":"Orașul din RO (default Iași)","name":"Client","phone":"07xxxxxxxx daca apare","desc":"ce cauta clientul (max 200 caractere)","budget":0}]\n\n'
         + text_batch
@@ -153,38 +132,53 @@ def send_client_lead(item, link, source):
 def run():
     items = list()
 
+    # 1. PullPush API (Reddit Romania fara blocaj 403)
     for sub in REDDIT_SUBS:
         try:
-            r_url = f"https://{REDDIT_HOST}/r/{sub}/new.json?limit=15"
-            data = json.loads(fetch_text(r_url, is_reddit=True, timeout=12))
-            for post in data.get("data", {}).get("children", list()):
-                p = post.get("data", {})
+            api_url = f"https://{PULLPUSH_HOST}/reddit/search/submission/?subreddit={sub}&size=15&sort=desc"
+            data = json.loads(fetch_text(api_url, timeout=15))
+            for p in data.get("data", list()):
                 title = p.get("title", "")
-                selftext = p.get("selftext", "")[:250]
-                link = "https://reddit.com" + p.get("permalink", "")
+                selftext = (p.get("selftext") or "")[:250]
+                link = p.get("full_link") or ("https://reddit.com" + p.get("permalink", ""))
                 full_txt = f"[{sub}] {title} - {selftext}".strip()
                 items.append({"src": "REDDIT", "url": link, "text": full_txt, "phone": clean_phone(full_txt)})
         except Exception as e:
-            print("Reddit err:", sub, e)
-        time.sleep(0.5)
+            print("PullPush err:", sub, e)
+        time.sleep(0.3)
 
-    for q in CLIENT_QUERIES:
+    # 2. Google News Romania RSS (nu blocheaza niciodata)
+    for q in GNEWS_QUERIES:
         try:
-            rss_url = f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote(q)
-            xml_data = fetch_text(rss_url, is_reddit=False, timeout=15)
+            rss_url = f"https://{GNEWS_HOST}/rss/search?q={urllib.parse.quote(q)}&hl=ro&gl=RO&ceid=RO:ro"
+            xml_data = fetch_text(rss_url, timeout=15)
             root = ET.fromstring(xml_data)
             for item in root.findall(".//item")[:6]:
                 title = (item.findtext("title") or "").strip()
-                desc = (item.findtext("description") or "").strip()
-                real_link = decode_bing_url((item.findtext("link") or "").strip())
-                full_txt = f"{title} - {desc}"
-                items.append({"src": detect_source(real_link), "url": real_link, "text": full_txt, "phone": clean_phone(full_txt)})
+                link = (item.findtext("link") or "").strip()
+                src = "FB" if "facebook.com" in link else "WEB"
+                items.append({"src": src, "url": link, "text": title, "phone": clean_phone(title)})
         except Exception as e:
-            print("RSS err:", e)
+            print("GNews err:", e)
+        time.sleep(0.3)
+
+    # 3. Pagini directe de cumparari / cereri din Romania
+    for src, page_url in DIRECT_BUY_PAGES:
+        try:
+            html = fetch_text(page_url, timeout=15)
+            clean_txt = " ".join(re.sub(r"<[^>]+>", " ", html).split())
+            for m in re.finditer(r"(?:\+4|004)?(07\d{2}[\s.\-/]?\d{3}[\s.\-/]?\d{3})", clean_txt):
+                ph = clean_phone(m.group(0))
+                if not ph:
+                    continue
+                snippet = clean_txt[max(0, m.start() - 160):min(len(clean_txt), m.end() + 160)]
+                items.append({"src": src, "url": f"{page_url}#{ph}", "text": snippet, "phone": ph})
+        except Exception as e:
+            print("Direct err:", src, e)
         time.sleep(0.3)
 
     seen = set()
-    unique = [x for x in items if x["url"] and not (x["url"] in seen or seen.add(x["url"]))][:60]
+    unique = [x for x in items if x["url"] and not (x["url"] in seen or seen.add(x["url"]))][:65]
     print(f"Total postari analizate: {len(unique)}")
     if not unique:
         return
