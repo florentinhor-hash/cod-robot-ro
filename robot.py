@@ -1,6 +1,5 @@
-import os, re, json, time, random, base64, urllib.request, urllib.parse
+import os, re, json, time, random, urllib.request, urllib.parse
 import xml.etree.ElementTree as ET
-from bs4 import BeautifulSoup
 
 SB_HOST = ".".join(["rjendrxurakluchkkyci", "supabase", "co"])
 SB_URL = f"https://{SB_HOST}/rest/v1/rpc/ingest_robot_data"
@@ -8,48 +7,43 @@ SB_KEY = "sb_publishable_HmanUxarB2KyqGgv44yz0w_La1luB3G"
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
 G_HOST = ".".join(["generativelanguage", "googleapis", "com"])
-BING_HOST = ".".join(["www", "bing", "com"])
-DDG_HOST = ".".join(["html", "duckduckgo", "com"])
+GN_HOST = ".".join(["news", "google", "com"])
+RD_HOST = ".".join(["www", "reddit", "com"])
 
-S_FB = ".".join(["facebook", "com"])
-S_RD = ".".join(["reddit", "com"])
-S_SP = ".".join(["forum", "softpedia", "com"])
-S_OLX = ".".join(["olx", "ro"])
-S_P24 = ".".join(["publi24", "ro"])
-S_LAJ = ".".join(["lajumate", "ro"])
-S_ANU = ".".join(["anuntul", "ro"])
+REDDIT_SUBS = ["Romania", "iasi", "bucuresti", "cluj", "timisoara", "brasov"]
 
-CLIENT_QUERIES = [
-    ("DDG", f"site:{S_FB} caut instalator"),
-    ("DDG", f"site:{S_FB} caut electrician"),
-    ("DDG", f"site:{S_FB} recomandati instalator OR electrician"),
-    ("DDG", f"site:{S_FB} caut echipa renovari OR zugrav"),
-    ("DDG", f"site:{S_FB} caut apartament de inchiriat particular"),
-    ("DDG", f"site:{S_FB} caut garsoniera de inchiriat"),
-    ("DDG", f"site:{S_FB} caut mecanic auto OR service"),
-    ("DDG", f"site:{S_FB} caut manichiura OR frizer"),
-    ("DDG", f"site:{S_RD} recomandare instalator OR electrician OR mecanic"),
-    ("DDG", f"site:{S_RD} caut chirie OR apartament"),
-    ("BING", f"site:{S_FB} caut instalator Iasi OR Bucuresti OR Cluj"),
-    ("BING", f"site:{S_FB} caut electrician Bucuresti OR Cluj OR Timisoara"),
-    ("BING", f"site:{S_FB} caut apartament inchiriat particular"),
-    ("BING", f"site:{S_OLX} cumpar urgent"),
-    ("BING", f"site:{S_OLX} caut sa inchiriez"),
-    ("BING", f"site:{S_P24} cumpar"),
-    ("BING", f"site:{S_LAJ} cumpar"),
-    ("BING", f"site:{S_ANU} cumpar"),
-    ("BING", f"site:{S_SP} recomandare instalator OR electrician OR centrala"),
+REDDIT_TERMS = [
+    "recomandare instalator",
+    "recomandare electrician",
+    "recomandare mecanic",
+    "recomandare mester",
+    "caut instalator",
+    "caut electrician",
+    "caut chirie apartament",
+    "recomandare zugrav",
+    "recomandare service auto",
+    "recomandare frizer"
 ]
 
-PRO_QUERIES = [
-    ("DDG", f"site:{S_OLX} instalator sanitar termic"),
-    ("DDG", f"site:{S_OLX} electrician autorizat"),
-    ("DDG", f"site:{S_OLX} zugrav amenajari interioare"),
-    ("DDG", f"site:{S_OLX} tractari auto non stop"),
-    ("DDG", f"site:{S_P24} instalator electrician"),
-    ("DDG", f"site:{S_ANU} instalator electrician"),
-    ("BING", f"site:{S_OLX} instalator sanitar"),
-    ("BING", f"site:{S_OLX} electrician autorizat"),
+GNEWS_QUERIES = [
+    "caut instalator Iasi OR Bucuresti OR Cluj",
+    "caut electrician Iasi OR Bucuresti OR Timisoara",
+    "recomandati instalator OR electrician",
+    "caut mester renovari OR zugrav",
+    "caut apartament inchiriat particular",
+    "caut garsoniera inchiriat Iasi OR Bucuresti",
+    "caut mecanic auto OR tractari",
+    "caut manichiura OR frizer",
+    "cumpar urgent apartament OR masina",
+    "inchiriez apartament particular Iasi OR Bucuresti"
+]
+
+PRO_GNEWS = [
+    "instalator sanitar termic autorizat 07",
+    "electrician autorizat interventii 07",
+    "zugrav amenajari interioare 07",
+    "tractari auto non stop 07",
+    "service auto mobil diagnoza 07"
 ]
 
 BLACKLIST = [
@@ -61,41 +55,15 @@ BLACKLIST = [
     "protv", "antena", "g4media", "spotmedia", "ziare.com", "observator", "cancan", "click.ro",
     "favoruri", "sexuale", "escorte", "masaj erotic", "reportaj", "ancheta", "anchetă"
 ]
-
-BUY_INTENT = [
-    "caut", "căut", "recomand", "nevoie", "cumpar", "cumpăr", "inchiriez", "închiriez",
-    "gasesc", "găsesc", "stie cineva", "știe cineva", "chirie", "inchiriat", "închiriat"
-]
-def fetch_html(url, data=None, timeout=15):
+def fetch_text(url, timeout=15):
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36",
-        "Accept-Language": "ro-RO,ro;q=0.9",
-        "Referer": f"https://{DDG_HOST}/"
+        "Accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+        "Accept-Language": "ro-RO,ro;q=0.9"
     }
-    req = urllib.request.Request(url, data=data, headers=headers)
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read().decode("utf-8", errors="ignore")
-
-def decode_bing_url(link):
-    if "bing.com" in link and "u=a1" in link:
-        try:
-            part = link.split("u=a1")[1].split("&")[0]
-            pad = "=" * ((4 - len(part) % 4) % 4)
-            return base64.urlsafe_b64decode(part + pad).decode("utf-8", errors="ignore")
-        except Exception:
-            pass
-    return link
-
-def detect_source(url):
-    u = url.lower()
-    if S_FB in u: return "FB"
-    if S_RD in u: return "REDDIT"
-    if "softpedia" in u: return "FORUM"
-    if S_OLX in u: return "OLX"
-    if S_P24 in u: return "PUBLI24"
-    if S_LAJ in u: return "LAJUMATE"
-    if S_ANU in u: return "ANUNTUL"
-    return "WEB"
 
 def clean_phone(text):
     m = re.findall(r"(?:\+4|004)?(07\d{2}[\s.\-/]?\d{3}[\s.\-/]?\d{3})", text or "")
@@ -105,45 +73,50 @@ def clean_phone(text):
             return d
     return ""
 
-def search_ddg(q):
+def strip_tags(html_txt):
+    return re.sub(r"<[^>]+>", " ", html_txt or "").strip()
+
+def search_reddit_rss(sub, term):
     out = []
-    body = urllib.parse.urlencode({"q": q, "kl": "ro-ro"}).encode("utf-8")
-    html = fetch_html(f"https://{DDG_HOST}/html/", data=body)
-    soup = BeautifulSoup(html, "html.parser")
-    for res in soup.select(".result")[:15]:
-        a = res.select_one(".result__a")
-        snip = res.select_one(".result__snippet")
-        if not a: continue
-        href = a.get("href", "")
-        if "uddg=" in href:
-            href = urllib.parse.unquote(href.split("uddg=")[1].split("&")[0])
-        txt = f"{a.get_text(' ', strip=True)} - {snip.get_text(' ', strip=True) if snip else ''}".strip(" -")
-        out.append((href, txt))
+    q = urllib.parse.quote(term)
+    url = f"https://{RD_HOST}/r/{sub}/search.rss?q={q}&restrict_sr=1&sort=new&t=month"
+    root = ET.fromstring(fetch_text(url))
+    atom_uri = "http://" + ".".join(["www", "w3", "org"]) + "/2005/Atom"
+    ns = {"a": atom_uri}
+    for entry in root.findall(".//a:entry", ns)[:12]:
+        t = (entry.findtext("a:title", "", ns) or "").strip()
+        c = strip_tags(entry.findtext("a:content", "", ns))[:300]
+        lk = entry.find("a:link", ns)
+        href = lk.attrib.get("href", "") if lk is not None else ""
+        if t and href:
+            out.append(("REDDIT", href, f"[{sub}] {t} - {c}".strip(" -")))
     return out
 
-def search_bing(q):
+def search_gnews(q):
     out = []
-    xml_data = fetch_html(f"https://{BING_HOST}/search?format=rss&q={urllib.parse.quote(q)}")
-    root = ET.fromstring(xml_data)
-    for item in root.findall(".//item")[:15]:
+    enc = urllib.parse.quote(q)
+    url = f"https://{GN_HOST}/rss/search?q={enc}&hl=ro&gl=RO&ceid=RO:ro"
+    root = ET.fromstring(fetch_text(url))
+    for item in root.findall(".//item")[:20]:
         t = (item.findtext("title") or "").strip()
-        d = (item.findtext("description") or "").strip()
-        link = decode_bing_url((item.findtext("link") or "").strip())
-        out.append((link, f"{t} - {d}".strip(" -")))
+        link = (item.findtext("link") or "").strip()
+        if t and link:
+            out.append(("WEB", link, t))
     return out
 
 def ask_gemini(chunk, kind):
     if not GEMINI_KEY:
+        print("Lipseste GEMINI_API_KEY")
         return []
-    lines = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text'][:350]}" for i, x in enumerate(chunk)])
+    lines = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text'][:380]}" for i, x in enumerate(chunk)])
     role = (
-        "Păstrează STRICT postările unde un CLIENT caută să cumpere/închirieze/angajeze un meșter (elimină știri, reclame ale firmelor, joburi)."
+        "Păstrează STRICT postările unde o PERSOANĂ / CLIENT caută un meșter, serviciu, chirie sau produs (elimină 100% articolele de presă, știrile politice, reclamele firmelor și anunțurile de angajare)."
         if kind == "CLIENT" else
-        "Păstrează STRICT anunțurile unde un MEȘTER / FIRMĂ își oferă serviciile (elimină clienții și știrile)."
+        "Păstrează STRICT anunțurile unde un MEȘTER / FIRMĂ își oferă serviciile (elimină știrile și cererile clienților)."
     )
     prompt = (
         f"Filtru C.O.D. România (domenii: Servicii, Beauty, Auto, Shop, Chirii). {role}\n"
-        'Returnează STRICT JSON array valid: [{"idx":0,"domain":"Servicii|Beauty|Auto|Shop|Chirii","cat":"subcategorie","city":"Oraș RO","name":"Nume sau Client","phone":"07xxxxxxxx","desc":"rezumat max 180 car","budget":0}]\n\n'
+        'Returnează STRICT JSON array valid (sau [] dacă niciuna nu e validă): [{"idx":0,"domain":"Servicii|Beauty|Auto|Shop|Chirii","cat":"subcategorie","city":"Oraș RO","name":"Nume sau Client","phone":"07xxxxxxxx","desc":"rezumat max 180 car","budget":0}]\n\n'
         + lines
     )
     payload = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
@@ -183,39 +156,63 @@ def send_to_supabase(item, link, src, kind):
     except Exception as e:
         print("SB err:", e)
 
-def process_batch(queries, kind):
-    raw_items = []
-    for eng, q in queries:
+def run():
+    raw_clients = []
+    for sub in random.sample(REDDIT_SUBS, 3):
+        for term in random.sample(REDDIT_TERMS, 3):
+            try:
+                rows = search_reddit_rss(sub, term)
+                for src, link, txt in rows:
+                    if not any(b in txt.lower() for b in BLACKLIST):
+                        raw_clients.append({"src": src, "url": link, "text": txt, "phone": clean_phone(txt)})
+            except Exception as e:
+                print(f"Reddit ({sub}) err:", e)
+            time.sleep(1.5)
+
+    for q in random.sample(GNEWS_QUERIES, 5):
         try:
-            rows = search_ddg(q) if eng == "DDG" else search_bing(q)
-            for link, txt in rows:
-                low = txt.lower()
-                if any(b in low for b in BLACKLIST): continue
-                ph = clean_phone(txt)
-                if kind == "CLIENT" and not any(g in low for g in BUY_INTENT): continue
-                if kind == "PRO" and any(g in low for g in ["caut ", "cumpar ", "cumpăr "]): continue
-                raw_items.append({"src": detect_source(link), "url": link, "text": txt, "phone": ph})
+            rows = search_gnews(q)
+            for src, link, txt in rows:
+                if not any(b in txt.lower() for b in BLACKLIST):
+                    raw_clients.append({"src": src, "url": link, "text": txt, "phone": clean_phone(txt)})
         except Exception as e:
-            print(eng, "err:", e)
-        time.sleep(2.0)
+            print("GNews err:", e)
+        time.sleep(1.0)
+
     seen = set()
-    uniq = [x for x in raw_items if x["url"] and not (x["url"] in seen or seen.add(x["url"]))][:75]
-    print(f"[{kind}] Pre-filtrate: {len(uniq)}")
-    for st in range(0, len(uniq), 25):
-        chunk = uniq[st:st + 25]
-        for res in ask_gemini(chunk, kind):
+    uniq_c = [x for x in raw_clients if x["url"] and not (x["url"] in seen or seen.add(x["url"]))][:75]
+    print(f"[CLIENT] Pre-filtrate: {len(uniq_c)}")
+    for st in range(0, len(uniq_c), 25):
+        chunk = uniq_c[st:st + 25]
+        for res in ask_gemini(chunk, "CLIENT"):
             i = res.get("idx")
             if i is not None and i < len(chunk):
                 orig = chunk[i]
                 if not res.get("phone") and orig["phone"]: res["phone"] = orig["phone"]
-                send_to_supabase(res, orig["url"], orig["src"], kind)
+                send_to_supabase(res, orig["url"], orig["src"], "CLIENT")
         time.sleep(1.5)
 
-def run():
-    c_sample = random.sample(CLIENT_QUERIES, min(10, len(CLIENT_QUERIES)))
-    p_sample = random.sample(PRO_QUERIES, min(4, len(PRO_QUERIES)))
-    process_batch(c_sample, "CLIENT")
-    process_batch(p_sample, "PRO")
+    raw_pros = []
+    for q in random.sample(PRO_GNEWS, 3):
+        try:
+            for src, link, txt in search_gnews(q):
+                if not any(b in txt.lower() for b in BLACKLIST):
+                    raw_pros.append({"src": src, "url": link, "text": txt, "phone": clean_phone(txt)})
+        except Exception as e:
+            print("GNews PRO err:", e)
+        time.sleep(1.0)
+
+    uniq_p = [x for x in raw_pros if x["url"] and not (x["url"] in seen or seen.add(x["url"]))][:50]
+    print(f"[PRO] Pre-filtrate: {len(uniq_p)}")
+    for st in range(0, len(uniq_p), 25):
+        chunk = uniq_p[st:st + 25]
+        for res in ask_gemini(chunk, "PRO"):
+            i = res.get("idx")
+            if i is not None and i < len(chunk):
+                orig = chunk[i]
+                if not res.get("phone") and orig["phone"]: res["phone"] = orig["phone"]
+                send_to_supabase(res, orig["url"], orig["src"], "PRO")
+        time.sleep(1.5)
 
 if __name__ == "__main__":
     run()
