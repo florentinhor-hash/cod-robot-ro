@@ -8,42 +8,40 @@ GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
 G_HOST = ".".join(["generativelanguage", "googleapis", "com"])
 GN_HOST = ".".join(["news", "google", "com"])
-RD_HOST = ".".join(["www", "reddit", "com"])
 
-REDDIT_SUBS = ["Romania", "iasi", "bucuresti", "cluj", "timisoara", "brasov"]
-
-REDDIT_TERMS = [
-    "recomandare instalator",
-    "recomandare electrician",
-    "recomandare mecanic",
-    "recomandare mester",
-    "caut instalator",
-    "caut electrician",
-    "caut chirie apartament",
-    "recomandare zugrav",
-    "recomandare service auto",
-    "recomandare frizer"
-]
+S_FB = ".".join(["facebook", "com"])
+S_RD = ".".join(["reddit", "com"])
+S_OLX = ".".join(["olx", "ro"])
+S_P24 = ".".join(["publi24", "ro"])
+S_LAJ = ".".join(["lajumate", "ro"])
+S_ANU = ".".join(["anuntul", "ro"])
 
 GNEWS_QUERIES = [
-    "caut instalator Iasi OR Bucuresti OR Cluj",
-    "caut electrician Iasi OR Bucuresti OR Timisoara",
-    "recomandati instalator OR electrician",
-    "caut mester renovari OR zugrav",
-    "caut apartament inchiriat particular",
-    "caut garsoniera inchiriat Iasi OR Bucuresti",
-    "caut mecanic auto OR tractari",
-    "caut manichiura OR frizer",
-    "cumpar urgent apartament OR masina",
-    "inchiriez apartament particular Iasi OR Bucuresti"
+    ("FB", f"site:{S_FB} caut instalator"),
+    ("FB", f"site:{S_FB} caut electrician"),
+    ("FB", f"site:{S_FB} recomandati instalator OR electrician"),
+    ("FB", f"site:{S_FB} caut echipa renovari OR zugrav"),
+    ("FB", f"site:{S_FB} caut apartament inchiriat particular"),
+    ("FB", f"site:{S_FB} caut mecanic auto OR service"),
+    ("REDDIT", f"site:{S_RD} recomandare instalator OR electrician OR mecanic"),
+    ("REDDIT", f"site:{S_RD} caut chirie OR apartament"),
+    ("OLX", f"site:{S_OLX} cumpar urgent"),
+    ("OLX", f"site:{S_OLX} caut sa inchiriez"),
+    ("PUBLI24", f"site:{S_P24} cumpar"),
+    ("LAJUMATE", f"site:{S_LAJ} cumpar"),
+    ("ANUNTUL", f"site:{S_ANU} cumpar"),
+    ("WEB", "caut instalator Iasi OR Bucuresti OR Cluj"),
+    ("WEB", "caut electrician Iasi OR Bucuresti OR Timisoara"),
+    ("WEB", "caut apartament inchiriat particular Iasi OR Bucuresti")
 ]
 
 PRO_GNEWS = [
-    "instalator sanitar termic autorizat 07",
-    "electrician autorizat interventii 07",
-    "zugrav amenajari interioare 07",
-    "tractari auto non stop 07",
-    "service auto mobil diagnoza 07"
+    ("OLX", f"site:{S_OLX} instalator sanitar termic"),
+    ("OLX", f"site:{S_OLX} electrician autorizat"),
+    ("OLX", f"site:{S_OLX} zugrav amenajari interioare"),
+    ("PUBLI24", f"site:{S_P24} instalator electrician"),
+    ("LAJUMATE", f"site:{S_LAJ} instalator electrician"),
+    ("ANUNTUL", f"site:{S_ANU} instalator electrician")
 ]
 
 BLACKLIST = [
@@ -58,7 +56,6 @@ BLACKLIST = [
 def fetch_text(url, timeout=15):
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36",
-        "Accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
         "Accept-Language": "ro-RO,ro;q=0.9"
     }
     req = urllib.request.Request(url, headers=headers)
@@ -73,26 +70,7 @@ def clean_phone(text):
             return d
     return ""
 
-def strip_tags(html_txt):
-    return re.sub(r"<[^>]+>", " ", html_txt or "").strip()
-
-def search_reddit_rss(sub, term):
-    out = []
-    q = urllib.parse.quote(term)
-    url = f"https://{RD_HOST}/r/{sub}/search.rss?q={q}&restrict_sr=1&sort=new&t=month"
-    root = ET.fromstring(fetch_text(url))
-    atom_uri = "http://" + ".".join(["www", "w3", "org"]) + "/2005/Atom"
-    ns = {"a": atom_uri}
-    for entry in root.findall(".//a:entry", ns)[:12]:
-        t = (entry.findtext("a:title", "", ns) or "").strip()
-        c = strip_tags(entry.findtext("a:content", "", ns))[:300]
-        lk = entry.find("a:link", ns)
-        href = lk.attrib.get("href", "") if lk is not None else ""
-        if t and href:
-            out.append(("REDDIT", href, f"[{sub}] {t} - {c}".strip(" -")))
-    return out
-
-def search_gnews(q):
+def search_gnews(q, src_tag):
     out = []
     enc = urllib.parse.quote(q)
     url = f"https://{GN_HOST}/rss/search?q={enc}&hl=ro&gl=RO&ceid=RO:ro"
@@ -101,12 +79,27 @@ def search_gnews(q):
         t = (item.findtext("title") or "").strip()
         link = (item.findtext("link") or "").strip()
         if t and link:
-            out.append(("WEB", link, t))
+            out.append((src_tag, link, t))
     return out
 
-def ask_gemini(chunk, kind):
+def get_active_gemini_model():
     if not GEMINI_KEY:
-        print("Lipseste GEMINI_API_KEY")
+        return ""
+    try:
+        data = json.loads(fetch_text(f"https://{G_HOST}/v1beta/models?key={GEMINI_KEY}"))
+        models = [
+            m["name"] for m in data.get("models", [])
+            if "generateContent" in m.get("supportedGenerationMethods", []) and "flash" in m["name"]
+        ]
+        if models:
+            print("Model Gemini activ:", models[0])
+            return models[0]
+    except Exception as e:
+        print("Lista modele err:", e)
+    return "models/gemini-flash-latest"
+
+def ask_gemini(chunk, kind, model_name):
+    if not GEMINI_KEY or not model_name:
         return []
     lines = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text'][:380]}" for i, x in enumerate(chunk)])
     role = (
@@ -120,18 +113,17 @@ def ask_gemini(chunk, kind):
         + lines
     )
     payload = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
-    for model in ["gemini-2.5-flash", "gemini-2.0-flash"]:
-        ep = f"https://{G_HOST}/v1beta/models/{model}:generateContent?key={GEMINI_KEY}"
-        req = urllib.request.Request(ep, data=payload, headers={"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=45) as r:
-                res = json.loads(r.read().decode("utf-8"))
-                raw = res["candidates"][0]["content"]["parts"][0]["text"].strip()
-                raw = re.sub(r"^```json|```$", "", raw, flags=re.M).strip()
-                return json.loads(raw)
-        except Exception as e:
-            print(f"Gemini ({model}) err:", e)
-    return []
+    ep = f"https://{G_HOST}/v1beta/{model_name}:generateContent?key={GEMINI_KEY}"
+    req = urllib.request.Request(ep, data=payload, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=45) as r:
+            res = json.loads(r.read().decode("utf-8"))
+            raw = res["candidates"][0]["content"]["parts"][0]["text"].strip()
+            raw = re.sub(r"^```json|```$", "", raw, flags=re.M).strip()
+            return json.loads(raw)
+    except Exception as e:
+        print("Gemini err:", e)
+        return []
 
 def send_to_supabase(item, link, src, kind):
     payload = json.dumps({
@@ -152,31 +144,20 @@ def send_to_supabase(item, link, src, kind):
     })
     try:
         with urllib.request.urlopen(req, timeout=15) as r:
-            print(kind, "Saved:", r.read().decode())
+            print(f"[{kind} | {src}] Saved:", r.read().decode())
     except Exception as e:
         print("SB err:", e)
 
 def run():
+    model_name = get_active_gemini_model()
     raw_clients = []
-    for sub in random.sample(REDDIT_SUBS, 3):
-        for term in random.sample(REDDIT_TERMS, 3):
-            try:
-                rows = search_reddit_rss(sub, term)
-                for src, link, txt in rows:
-                    if not any(b in txt.lower() for b in BLACKLIST):
-                        raw_clients.append({"src": src, "url": link, "text": txt, "phone": clean_phone(txt)})
-            except Exception as e:
-                print(f"Reddit ({sub}) err:", e)
-            time.sleep(1.5)
-
-    for q in random.sample(GNEWS_QUERIES, 5):
+    for src_tag, q in random.sample(GNEWS_QUERIES, 8):
         try:
-            rows = search_gnews(q)
-            for src, link, txt in rows:
+            for src, link, txt in search_gnews(q, src_tag):
                 if not any(b in txt.lower() for b in BLACKLIST):
                     raw_clients.append({"src": src, "url": link, "text": txt, "phone": clean_phone(txt)})
         except Exception as e:
-            print("GNews err:", e)
+            print(f"GNews ({src_tag}) err:", e)
         time.sleep(1.0)
 
     seen = set()
@@ -184,7 +165,7 @@ def run():
     print(f"[CLIENT] Pre-filtrate: {len(uniq_c)}")
     for st in range(0, len(uniq_c), 25):
         chunk = uniq_c[st:st + 25]
-        for res in ask_gemini(chunk, "CLIENT"):
+        for res in ask_gemini(chunk, "CLIENT", model_name):
             i = res.get("idx")
             if i is not None and i < len(chunk):
                 orig = chunk[i]
@@ -193,20 +174,20 @@ def run():
         time.sleep(1.5)
 
     raw_pros = []
-    for q in random.sample(PRO_GNEWS, 3):
+    for src_tag, q in random.sample(PRO_GNEWS, 4):
         try:
-            for src, link, txt in search_gnews(q):
+            for src, link, txt in search_gnews(q, src_tag):
                 if not any(b in txt.lower() for b in BLACKLIST):
                     raw_pros.append({"src": src, "url": link, "text": txt, "phone": clean_phone(txt)})
         except Exception as e:
-            print("GNews PRO err:", e)
+            print(f"GNews PRO ({src_tag}) err:", e)
         time.sleep(1.0)
 
     uniq_p = [x for x in raw_pros if x["url"] and not (x["url"] in seen or seen.add(x["url"]))][:50]
     print(f"[PRO] Pre-filtrate: {len(uniq_p)}")
     for st in range(0, len(uniq_p), 25):
         chunk = uniq_p[st:st + 25]
-        for res in ask_gemini(chunk, "PRO"):
+        for res in ask_gemini(chunk, "PRO", model_name):
             i = res.get("idx")
             if i is not None and i < len(chunk):
                 orig = chunk[i]
