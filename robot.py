@@ -8,21 +8,24 @@ GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
 BING_HOST = ".".join(["www", "bing", "com"])
 G_HOST = ".".join(["generativelanguage", "googleapis", "com"])
+ANUNTUL_HOST = ".".join(["www", "anuntul", "ro"])
+PUBLI_HOST = ".".join(["www", "publi24", "ro"])
+LAJUMATE_HOST = ".".join(["lajumate", "ro"])
 
 DIRECT_PAGES = [
-    ("ANUNTUL", "Servicii", "https://" + ".".join(["www", "anuntul", "ro"]) + "/anunturi-diverse/servicii-diverse/"),
-    ("ANUNTUL", "Auto", "https://" + ".".join(["www", "anuntul", "ro"]) + "/anunturi-auto-moto/service-auto/"),
-    ("ROMIMO", "Servicii", "https://" + ".".join(["www", "romimo", "ro"]) + "/anunturi/servicii/meseriasi-constructori/"),
-    ("ROMIMO", "Beauty", "https://" + ".".join(["www", "romimo", "ro"]) + "/anunturi/servicii/infrumusetare/"),
-    ("LAJUMATE", "Servicii", "https://" + ".".join(["lajumate", "ro"]) + "/anunturi_servicii-meseriasi.html"),
+    ("ANUNTUL", "Servicii", f"https://{ANUNTUL_HOST}/anunturi-prestari-servicii/toate/judetul-iasi/iasi"),
+    ("ANUNTUL", "Servicii", f"https://{ANUNTUL_HOST}/anunturi-prestari-servicii/"),
+    ("PUBLI24", "Servicii", f"https://{PUBLI_HOST}/anunturi/servicii/"),
+    ("LAJUMATE", "Servicii", f"https://{LAJUMATE_HOST}/anunturi/servicii/in/iasi"),
+    ("LAJUMATE", "Servicii", f"https://{LAJUMATE_HOST}/anunturi/servicii/servicii-diverse"),
 ]
 
 RSS_FEEDS = [
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:anuntul.ro/anunt- "07"'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:publi24.ro/anunturi/servicii "07"'),
     f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:facebook.com "caut instalator" OR "caut electrician"'),
     f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:facebook.com "caut mecanic" OR "caut apartament de inchiriat"'),
     f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:facebook.com "recomandati un instalator" OR "caut manichiura"'),
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"074" OR "075" OR "072" instalator OR electrician OR desfundare Iasi'),
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"074" OR "075" OR "072" service auto OR deblocari usi Bucuresti OR Cluj'),
 ]
 
 def fetch_text(url, timeout=15):
@@ -123,7 +126,7 @@ def send_to_supabase(item, link, source):
 def run():
     items = list()
 
-    # 1. Pagini directe de anunturi cu numere de telefon in text
+    # 1. Pagini reale verificate de anunturi cu numere 07xx in text
     for src, dom, page_url in DIRECT_PAGES:
         try:
             html = fetch_text(page_url, timeout=15)
@@ -141,7 +144,7 @@ def run():
             print("Direct err:", src, e)
         time.sleep(0.5)
 
-    # 2. Postari clienti de pe Facebook & cautari web
+    # 2. Cautari RSS pe anunturi si postari clienti Facebook
     for feed_url in RSS_FEEDS:
         try:
             xml_data = fetch_text(feed_url)
