@@ -12,32 +12,40 @@ G_HOST = ".".join(["generativelanguage", "googleapis", "com"])
 BING_HOST = ".".join(["www", "bing", "com"])
 DDG_HOST = ".".join(["html", "duckduckgo", "com"])
 
+S_FB = ".".join(["facebook", "com"])
+S_RD = ".".join(["reddit", "com"])
+S_SP = ".".join(["forum", "softpedia", "com"])
+S_OLX = ".".join(["olx", "ro"])
+S_P24 = ".".join(["publi24", "ro"])
+S_LAJ = ".".join(["lajumate", "ro"])
+S_ANU = ".".join(["anuntul", "ro"])
+
 CLIENT_QUERIES = [
-    ("DDG", 'site:facebook.com caut instalator Iasi OR Bucuresti OR Cluj'),
-    ("DDG", 'site:facebook.com caut electrician Iasi OR Bucuresti OR Timisoara'),
-    ("DDG", 'site:facebook.com recomandati un instalator OR electrician'),
-    ("DDG", 'site:facebook.com caut echipa renovari OR zugrav OR mester'),
-    ("DDG", 'site:facebook.com caut apartament de inchiriat particular'),
-    ("DDG", 'site:facebook.com caut garsoniera de inchiriat Iasi OR Bucuresti'),
-    ("DDG", 'site:facebook.com caut mecanic auto OR recomandati service'),
-    ("DDG", 'site:facebook.com caut manichiura OR frizer OR coafor'),
-    ("DDG", 'site:https://reddit.com recomandare instalator OR electrician OR mecanic'),
-    ("DDG", 'site:https://reddit.com OR site:https://reddit.com recomandare'),
-    ("BING", 'site:olx.ro cumpar urgent'),
-    ("BING", 'site:olx.ro caut sa inchiriez apartament OR garsoniera'),
-    ("BING", 'site:publi24.ro cumpar'),
-    ("BING", 'site:lajumate.ro cumpar'),
-    ("BING", 'site:anuntul.ro cumpar'),
-    ("BING", 'site:https://softpedia.com recomandare instalator OR electrician OR centrala'),
+    ("DDG", f"site:{S_FB} caut instalator Iasi OR Bucuresti OR Cluj"),
+    ("DDG", f"site:{S_FB} caut electrician Iasi OR Bucuresti OR Timisoara"),
+    ("DDG", f"site:{S_FB} recomandati un instalator OR electrician"),
+    ("DDG", f"site:{S_FB} caut echipa renovari OR zugrav OR mester"),
+    ("DDG", f"site:{S_FB} caut apartament de inchiriat particular"),
+    ("DDG", f"site:{S_FB} caut garsoniera de inchiriat Iasi OR Bucuresti"),
+    ("DDG", f"site:{S_FB} caut mecanic auto OR recomandati service"),
+    ("DDG", f"site:{S_FB} caut manichiura OR frizer OR coafor"),
+    ("DDG", f"site:{S_RD} recomandare instalator OR electrician OR mecanic"),
+    ("DDG", f"site:{S_RD} caut chirie OR apartament Iasi OR Bucuresti OR Cluj"),
+    ("BING", f"site:{S_OLX} cumpar urgent"),
+    ("BING", f"site:{S_OLX} caut sa inchiriez apartament OR garsoniera"),
+    ("BING", f"site:{S_P24} cumpar"),
+    ("BING", f"site:{S_LAJ} cumpar"),
+    ("BING", f"site:{S_ANU} cumpar"),
+    ("BING", f"site:{S_SP} recomandare instalator OR electrician OR centrala"),
 ]
 
 PRO_QUERIES = [
-    ("BING", 'site:olx.ro instalator sanitar termic 07'),
-    ("BING", 'site:olx.ro electrician autorizat 07'),
-    ("BING", 'site:olx.ro zugrav amenajari interioare 07'),
-    ("BING", 'site:olx.ro tractari auto 07'),
-    ("BING", 'site:publi24.ro instalator electrician 07'),
-    ("BING", 'site:anuntul.ro instalator electrician 07'),
+    ("BING", f"site:{S_OLX} instalator sanitar termic 07"),
+    ("BING", f"site:{S_OLX} electrician autorizat 07"),
+    ("BING", f"site:{S_OLX} zugrav amenajari interioare 07"),
+    ("BING", f"site:{S_OLX} tractari auto 07"),
+    ("BING", f"site:{S_P24} instalator electrician 07"),
+    ("BING", f"site:{S_ANU} instalator electrician 07"),
 ]
 
 BLACKLIST = [
@@ -76,13 +84,13 @@ def decode_bing_url(link):
 
 def detect_source(url):
     u = url.lower()
-    if "facebook.com" in u: return "FB"
-    if "reddit.com" in u: return "REDDIT"
-    if "softpedia.com" in u: return "FORUM"
-    if "olx.ro" in u: return "OLX"
-    if "publi24.ro" in u: return "PUBLI24"
-    if "lajumate.ro" in u: return "LAJUMATE"
-    if "anuntul.ro" in u: return "ANUNTUL"
+    if S_FB in u: return "FB"
+    if S_RD in u: return "REDDIT"
+    if "softpedia" in u: return "FORUM"
+    if S_OLX in u: return "OLX"
+    if S_P24 in u: return "PUBLI24"
+    if S_LAJ in u: return "LAJUMATE"
+    if S_ANU in u: return "ANUNTUL"
     return "WEB"
 
 def clean_phone(text):
