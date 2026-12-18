@@ -64,8 +64,6 @@ BLACKLIST = [
     "favoruri", "sexuale", "escorte", "masaj erotic", "reportaj", "ancheta", "anchetă"
 ]
 
-]
-
 BUY_INTENT = [
     "caut ", "căut", "recomand", "nevoie", "cumpar", "cumpăr", "inchiriez", "închiriez",
     "gasesc", "găsesc", "stie cineva", "știe cineva", "chirie", "inchiriat", "închiriat"
