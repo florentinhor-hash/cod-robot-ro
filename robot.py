@@ -1,40 +1,33 @@
 import os, re, json, time, urllib.request, urllib.parse
-from bs4 import BeautifulSoup
+import xml.etree.ElementTree as ET
 
 SB_HOST = ".".join(["rjendrxurakluchkkyci", "supabase", "co"])
 SB_URL = f"https://{SB_HOST}/rest/v1/rpc/ingest_robot_data"
 SB_KEY = "sb_publishable_HmanUxarB2KyqGgv44yz0w_La1luB3G"
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
 
-OLX_API = "https://" + ".".join(["www", "olx", "ro"]) + "/api/v1/offers/"
+BING_HOST = ".".join(["www", "bing", "com"])
+GNEWS_HOST = ".".join(["news", "google", "com"])
 
-OLX_CATS = [
-    ("Servicii", 619),
-    ("Auto", 5),
-    ("Chirii", 3),
+# Cautari prin RSS public (nu se blocheaza niciodata)
+RSS_FEEDS = [
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"07" instalator desfundare Iasi OR Bucuresti OR Cluj'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"07" electrician centrale termice Iasi OR Bucuresti'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"07" deblocari usi tractari auto Iasi OR Bucuresti'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"07" service auto mecanic Iasi OR Bucuresti OR Timisoara'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"07" manichiura frizerie cosmetica Iasi OR Bucuresti'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:facebook.com "caut instalator" OR "caut electrician"'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:facebook.com "caut mecanic" OR "caut apartament de inchiriat" Iasi'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:publi24.ro/anunturi/servicii "07"'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:lajumate.ro "07" instalator OR electrician OR auto'),
 ]
 
-WEB_QUERIES = [
-    '"07" "instalator" OR "desfundare" Iasi OR Bucuresti OR Cluj OR Timisoara',
-    '"07" "electrician" OR "centrale termice" Iasi OR Bucuresti OR Brasov',
-    '"07" "deblocari usi" OR "tractari auto" Iasi OR Bucuresti OR Constanta',
-    '"07" "service auto" OR "mecanic" Iasi OR Bucuresti OR Cluj',
-    '"07" "manichiura" OR "frizerie" OR "cosmetica" Iasi OR Bucuresti',
-    'site:facebook.com "caut instalator" OR "caut electrician" OR "caut mecanic"',
-    'site:facebook.com "caut apartament" OR "caut garsoniera" inchiriat Iasi OR Bucuresti',
-    'site:publi24.ro/anunturi/servicii "07"',
-]
-
-def fetch_url(url, as_json=False):
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36",
-        "Accept": "application/json" if as_json else "text/html,application/xhtml+xml",
-        "Accept-Language": "ro-RO,ro;q=0.9"
-    }
-    req = urllib.request.Request(url, headers=headers)
+def fetch_text(url):
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36"
+    })
     with urllib.request.urlopen(req, timeout=20) as r:
-        raw = r.read().decode("utf-8", errors="ignore")
-        return json.loads(raw) if as_json else raw
+        return r.read().decode("utf-8", errors="ignore")
 
 def clean_phone(text):
     m = re.findall(r"(?:\+4|004)?(07\d{2}[\s.\-/]?\d{3}[\s.\-/]?\d{3})", text or "")
@@ -45,15 +38,15 @@ def clean_phone(text):
 
 def ask_gemini(text_batch):
     if not GEMINI_KEY:
-        print("EROARE: Lipseste GEMINI_API_KEY")
-        return []
+        print("EROARE: Lipseste GEMINI_API_KEY!")
+        return list()
     g_host = ".".join(["generativelanguage", "googleapis", "com"])
     url = f"https://{g_host}/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}"
     prompt = (
         "Analizează această listă de anunțuri/postări din România. Returnează STRICT un JSON array valid (fără ```json):\n"
         '[{"idx":0,"kind":"CLIENT"|"PRO"|"SKIP","domain":"Servicii|Beauty|Auto|Shop|Chirii","cat":"subcategorie","city":"Orașul (default Iași)","name":"nume firma/om","phone":"07xxxxxxxx daca apare","desc":"rezumat scurt","budget":0}]\n'
         "Reguli:\n"
-        "- kind='CLIENT' dacă autorul CAUTĂ un serviciu/produs/chirie.\n"
+        "- kind='CLIENT' dacă autorul CAUTĂ să angajeze/cumpere/închirieze ceva.\n"
         "- kind='PRO' dacă autorul OFERĂ servicii/lucrări/meserie (instalator, electrician, auto, salon etc.).\n"
         "- Extrage numărul de telefon 07xxxxxxxx din text dacă există!\n\n"
         + text_batch
@@ -68,7 +61,7 @@ def ask_gemini(text_batch):
             return json.loads(raw)
     except Exception as e:
         print("Gemini err:", e)
-        return []
+        return list()
 
 def send_to_supabase(item, link, source):
     payload = json.dumps({
@@ -94,48 +87,30 @@ def send_to_supabase(item, link, source):
         print("SB err:", e)
 
 def run():
-    items = []
-
-    for dom, cat_id in OLX_CATS:
+    items = list()
+    for feed_url in RSS_FEEDS:
         try:
-            data = fetch_url(f"{OLX_API}?offset=0&limit=25&category_id={cat_id}&sort_by=created_at:desc", as_json=True)
-            for off in data.get("data", []):
-                title = off.get("title", "")
-                desc = BeautifulSoup(off.get("description", ""), "html.parser").get_text(" ", strip=True)
-                city = (off.get("location", {}).get("city", {}) or {}).get("name", "Iași")
-                user_name = (off.get("user", {}) or {}).get("name", "")
-                link = off.get("url", "")
-                full_txt = f"{title} | {desc[:250]} | Oraș: {city} | Contact: {user_name}"
+            xml_data = fetch_text(feed_url)
+            root = ET.fromstring(xml_data)
+            for item in root.findall(".//item")[:10]:
+                title = (item.findtext("title") or "").strip()
+                desc = (item.findtext("description") or "").strip()
+                link = (item.findtext("link") or "").strip()
+                full_txt = f"{title} - {desc}"
                 ph = clean_phone(full_txt)
-                items.append({"src": "OLX", "dom": dom, "url": link, "text": full_txt, "phone": ph})
+                src = "FB" if "facebook.com" in link else ("OLX" if "olx.ro" in link else "WEB")
+                items.append({"src": src, "url": link, "text": full_txt, "phone": ph})
         except Exception as e:
-            print("OLX API err:", dom, e)
-        time.sleep(1)
-
-    d_host = ".".join(["html", "duckduckgo", "com"])
-    for q in WEB_QUERIES:
-        try:
-            g_url = f"https://{d_host}/html/?q=" + urllib.parse.quote(q)
-            html = fetch_url(g_url)
-            soup = BeautifulSoup(html, "html.parser")
-            for res in soup.select(".result")[:10]:
-                a = res.select_one(".result__a")
-                snip = res.select_one(".result__snippet")
-                if a and snip:
-                    txt = a.get_text(" ", strip=True) + " - " + snip.get_text(" ", strip=True)
-                    ph = clean_phone(txt)
-                    items.append({"src": "WEB", "dom": "Servicii", "url": a["href"], "text": txt, "phone": ph})
-        except Exception as e:
-            print("Web err:", e)
+            print("RSS err:", e)
         time.sleep(1)
 
     seen = set()
-    unique = [x for x in items if x["url"] and not (x["url"] in seen or seen.add(x["url"]))][:55]
-    print(f"Total colectate: {len(unique)} | Cu telefon direct: {sum(1 for x in unique if x['phone'])}")
+    unique = [x for x in items if x["url"] and not (x["url"] in seen or seen.add(x["url"]))][:50]
+    print(f"Total gasite din RSS: {len(unique)} | Cu telefon direct: {sum(1 for x in unique if x['phone'])}")
     if not unique:
         return
 
-    batch_txt = "\n".join([f"[{i}] ({x['src']} | {x['dom']} | tel:{x['phone']}) {x['text']}" for i, x in enumerate(unique)])
+    batch_txt = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text']}" for i, x in enumerate(unique)])
     analyzed = ask_gemini(batch_txt)
     print(f"Gemini a clasificat: {len(analyzed)} elemente")
 
