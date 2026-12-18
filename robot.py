@@ -53,7 +53,7 @@ ALL_QUERIES = [
     ("BING", 'site:lajumate.ro "cumpar"'),
 ]
 
-    BLACKLIST = [
+BLACKLIST = [
     "guvern", "parlament", "rectificare", "alegeri", "partid", "psd", "pnl", "usr", "aur",
     "caut oameni", "sa ies", "să ies", "prieteni", "voucher", "cadou", "gratuit", "donatie",
     "angajam", "angajăm", "loc de munca", "loc de muncă", "cv ", "salariu",
