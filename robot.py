@@ -7,24 +7,23 @@ SB_KEY = "sb_publishable_HmanUxarB2KyqGgv44yz0w_La1luB3G"
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
 
 BING_HOST = ".".join(["www", "bing", "com"])
-GNEWS_HOST = ".".join(["news", "google", "com"])
 
-# Cautari prin RSS public (nu se blocheaza niciodata)
 RSS_FEEDS = [
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"07" instalator desfundare Iasi OR Bucuresti OR Cluj'),
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"07" electrician centrale termice Iasi OR Bucuresti'),
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"07" deblocari usi tractari auto Iasi OR Bucuresti'),
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"07" service auto mecanic Iasi OR Bucuresti OR Timisoara'),
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"07" manichiura frizerie cosmetica Iasi OR Bucuresti'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:publi24.ro/anunturi/servicii "074" OR "075" OR "072"'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:lajumate.ro "074" OR "075" OR "072" instalator OR electrician'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:anuntul.ro "072" OR "073" OR "074" instalator OR electrician OR auto'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"074" OR "075" instalator desfundare Iasi OR Bucuresti OR Cluj'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"074" OR "072" electrician centrale termice Iasi OR Bucuresti'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"074" OR "075" service auto tractari Iasi OR Bucuresti OR Brasov'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"074" OR "075" manichiura frizerie cosmetica Iasi OR Bucuresti'),
     f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:facebook.com "caut instalator" OR "caut electrician"'),
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:facebook.com "caut mecanic" OR "caut apartament de inchiriat" Iasi'),
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:publi24.ro/anunturi/servicii "07"'),
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:lajumate.ro "07" instalator OR electrician OR auto'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:facebook.com "caut mecanic" OR "caut apartament de inchiriat"'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:facebook.com "recomandati un instalator" OR "recomandati un electrician"'),
 ]
 
 def fetch_text(url):
     req = urllib.request.Request(url, headers={
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
     })
     with urllib.request.urlopen(req, timeout=20) as r:
         return r.read().decode("utf-8", errors="ignore")
@@ -33,7 +32,7 @@ def clean_phone(text):
     m = re.findall(r"(?:\+4|004)?(07\d{2}[\s.\-/]?\d{3}[\s.\-/]?\d{3})", text or "")
     if not m:
         return ""
-    digits = re.sub(r"\D", "", m[0])
+    digits = re.sub(r"\D", "", m.pop(0))
     return digits if len(digits) == 10 and digits.startswith("07") else ""
 
 def ask_gemini(text_batch):
@@ -41,7 +40,7 @@ def ask_gemini(text_batch):
         print("EROARE: Lipseste GEMINI_API_KEY!")
         return list()
     g_host = ".".join(["generativelanguage", "googleapis", "com"])
-    url = f"https://{g_host}/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}"
+    url = f"https://{g_host}/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_KEY}"
     prompt = (
         "Analizează această listă de anunțuri/postări din România. Returnează STRICT un JSON array valid (fără ```json):\n"
         '[{"idx":0,"kind":"CLIENT"|"PRO"|"SKIP","domain":"Servicii|Beauty|Auto|Shop|Chirii","cat":"subcategorie","city":"Orașul (default Iași)","name":"nume firma/om","phone":"07xxxxxxxx daca apare","desc":"rezumat scurt","budget":0}]\n'
@@ -56,7 +55,7 @@ def ask_gemini(text_batch):
     try:
         with urllib.request.urlopen(req, timeout=35) as r:
             res = json.loads(r.read().decode("utf-8"))
-            raw = res["candidates"][0]["content"]["parts"][0]["text"].strip()
+            raw = res.get("candidates").pop(0).get("content").get("parts").pop(0).get("text").strip()
             raw = re.sub(r"^```json|```$", "", raw, flags=re.M).strip()
             return json.loads(raw)
     except Exception as e:
