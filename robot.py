@@ -9,15 +9,20 @@ GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 BING_HOST = ".".join(["www", "bing", "com"])
 G_HOST = ".".join(["generativelanguage", "googleapis", "com"])
 
+DIRECT_PAGES = [
+    ("ANUNTUL", "Servicii", "https://" + ".".join(["www", "anuntul", "ro"]) + "/anunturi-diverse/servicii-diverse/"),
+    ("ANUNTUL", "Auto", "https://" + ".".join(["www", "anuntul", "ro"]) + "/anunturi-auto-moto/service-auto/"),
+    ("ROMIMO", "Servicii", "https://" + ".".join(["www", "romimo", "ro"]) + "/anunturi/servicii/meseriasi-constructori/"),
+    ("ROMIMO", "Beauty", "https://" + ".".join(["www", "romimo", "ro"]) + "/anunturi/servicii/infrumusetare/"),
+    ("LAJUMATE", "Servicii", "https://" + ".".join(["lajumate", "ro"]) + "/anunturi_servicii-meseriasi.html"),
+]
+
 RSS_FEEDS = [
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:publi24.ro/anunturi/servicii instalator OR desfundare'),
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:publi24.ro/anunturi/servicii electrician OR centrale'),
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:publi24.ro/anunturi/servicii auto OR tractari'),
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:lajumate.ro instalator OR electrician OR mecanic'),
-    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:anuntul.ro instalator OR electrician OR deblocari'),
     f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:facebook.com "caut instalator" OR "caut electrician"'),
     f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:facebook.com "caut mecanic" OR "caut apartament de inchiriat"'),
     f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('site:facebook.com "recomandati un instalator" OR "caut manichiura"'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"074" OR "075" OR "072" instalator OR electrician OR desfundare Iasi'),
+    f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote('"074" OR "075" OR "072" service auto OR deblocari usi Bucuresti OR Cluj'),
 ]
 
 def fetch_text(url, timeout=15):
@@ -29,7 +34,7 @@ def fetch_text(url, timeout=15):
         return r.read().decode("utf-8", errors="ignore")
 
 def decode_bing_url(link):
-    if "https://bing.com" in link and "u=a1" in link:
+    if "bing.com" in link and "u=a1" in link:
         try:
             part = link.split("u=a1")[1].split("&")[0]
             pad = "=" * ((4 - len(part) % 4) % 4)
@@ -50,15 +55,21 @@ def get_working_gemini_url():
     list_url = f"https://{G_HOST}/v1beta/models?key={GEMINI_KEY}"
     try:
         data = json.loads(fetch_text(list_url, timeout=15))
+        candidates = list()
         for m in data.get("models", list()):
             name = m.get("name", "")
             methods = m.get("supportedGenerationMethods", list())
-            if "generateContent" in methods and "flash" in name.lower():
-                print("Model Gemini activ gasit:", name)
-                return f"https://{G_HOST}/v1beta/{name}:generateContent?key={GEMINI_KEY}"
+            low = name.lower()
+            if "generateContent" in methods and "flash" in low and not any(bad in low for bad in ["tts", "audio", "image", "vision", "8b"]):
+                candidates.append(name)
+        candidates.sort(key=lambda x: ("2.5-flash" not in x, "2.0-flash" not in x, len(x)))
+        if candidates:
+            chosen = candidates.pop(0)
+            print("Model Gemini text activ:", chosen)
+            return f"https://{G_HOST}/v1beta/{chosen}:generateContent?key={GEMINI_KEY}"
     except Exception as e:
         print("ListModels err:", e)
-    return f"https://{G_HOST}/v1beta/models/gemini-1.5-flash-latest:generateContent?key={GEMINI_KEY}"
+    return f"https://{G_HOST}/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_KEY}"
 
 def ask_gemini(text_batch):
     if not GEMINI_KEY:
@@ -71,7 +82,7 @@ def ask_gemini(text_batch):
         "Reguli:\n"
         "- kind='CLIENT' dacă autorul CAUTĂ să angajeze/cumpere/închirieze ceva.\n"
         "- kind='PRO' dacă autorul OFERĂ servicii/lucrări/meserie (instalator, electrician, auto, salon etc.).\n"
-        "- Păstrează numărul de telefon 07xxxxxxxx dacă este specificat la tel:!\n\n"
+        "- Păstrează numărul de telefon 07xxxxxxxx dacă apare la tel: sau în text!\n\n"
         + text_batch
     )
     body = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
@@ -111,23 +122,37 @@ def send_to_supabase(item, link, source):
 
 def run():
     items = list()
+
+    # 1. Pagini directe de anunturi cu numere de telefon in text
+    for src, dom, page_url in DIRECT_PAGES:
+        try:
+            html = fetch_text(page_url, timeout=15)
+            clean_txt = re.sub(r"<[^>]+>", " ", html)
+            clean_txt = " ".join(clean_txt.split())
+            for m in re.finditer(r"(?:\+4|004)?(07\d{2}[\s.\-/]?\d{3}[\s.\-/]?\d{3})", clean_txt):
+                ph = clean_phone(m.group(0))
+                if not ph:
+                    continue
+                start = max(0, m.start() - 180)
+                end = min(len(clean_txt), m.end() + 180)
+                snippet = clean_txt[start:end]
+                items.append({"src": src, "url": f"{page_url}#{ph}", "text": f"[{dom}] {snippet}", "phone": ph})
+        except Exception as e:
+            print("Direct err:", src, e)
+        time.sleep(0.5)
+
+    # 2. Postari clienti de pe Facebook & cautari web
     for feed_url in RSS_FEEDS:
         try:
             xml_data = fetch_text(feed_url)
             root = ET.fromstring(xml_data)
-            for item in root.findall(".//item")[:7]:
+            for item in root.findall(".//item")[:8]:
                 title = (item.findtext("title") or "").strip()
                 desc = (item.findtext("description") or "").strip()
                 real_link = decode_bing_url((item.findtext("link") or "").strip())
                 full_txt = f"{title} - {desc}"
                 ph = clean_phone(full_txt)
-                if not ph and any(d in real_link for d in ["publi24.ro", "lajumate.ro", "anuntul.ro"]):
-                    try:
-                        page_html = fetch_text(real_link, timeout=8)
-                        ph = clean_phone(page_html)
-                    except Exception:
-                        pass
-                src = "FB" if "facebook.com" in real_link else ("PUBLI24" if "publi24.ro" in real_link else "WEB")
+                src = "FB" if "facebook.com" in real_link else "WEB"
                 items.append({"src": src, "url": real_link, "text": full_txt, "phone": ph})
         except Exception as e:
             print("RSS err:", e)
