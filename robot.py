@@ -8,30 +8,30 @@ GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
 BING_HOST = ".".join(["www", "bing", "com"])
 G_HOST = ".".join(["generativelanguage", "googleapis", "com"])
-REDDIT_HOST = ".".join(["www", "reddit", "com"])
+REDDIT_HOST = ".".join(["old", "reddit", "com"])
 
-# 1. Comunitati live din Romania (postari reale din ultimele ore)
-REDDIT_SUBS = ["Romania", "iasi", "bucuresti", "cluj", "timisoara", "AutoRO", "roFrugal"]
+REDDIT_SUBS = ["Romania", "iasi", "bucuresti", "cluj", "timisoara", "AutoRO"]
 
-# 2. Cautari pe TOT internetul romanesc STRICT dupa oameni care CAUTA / CUMPARA / AU NEVOIE
+# Cautari scurte (exact formatul care a adus 50 rezultate mai devreme)
 CLIENT_QUERIES = [
-    '"caut instalator" OR "am nevoie de un instalator" OR "recomandati un instalator" Romania',
-    '"caut electrician" OR "am nevoie de un electrician" OR "recomandati un electrician" Romania',
-    '"caut mecanic" OR "recomandati un service auto" OR "caut tinichigiu" Romania',
-    '"caut echipa renovari" OR "caut zugrav" OR "caut mester" Romania',
-    '"caut firma curatenie" OR "caut sa montez" OR "caut centrala termica" Romania',
-    '"caut manichiura" OR "recomandati salon" OR "caut frizer" Iasi OR Bucuresti OR Cluj',
-    '"caut apartament de inchiriat" OR "caut garsoniera de inchiriat" proprietar Romania',
-    '"caut chirie" camera OR garsoniera OR apartament Iasi OR Bucuresti OR Cluj',
-    '"cumpar urgent" OR "caut sa cumpar" telefon OR laptop OR masina Romania',
-    '"caut piesa auto" OR "caut dezmembrari" OR "caut anvelope" Romania',
-    'site:olx.ro "caut" OR "cumpar" OR "am nevoie"',
-    'site:publi24.ro "cumpar" OR "caut sa inchiriez" OR "am nevoie"',
+    'site:facebook.com "caut instalator"',
+    'site:facebook.com "caut electrician"',
+    'site:facebook.com "caut mecanic"',
+    'site:facebook.com "recomandati instalator"',
+    'site:facebook.com "caut apartament de inchiriat"',
+    'site:facebook.com "caut manichiura"',
+    'site:olx.ro "cumpar urgent"',
+    'site:publi24.ro "cumpar"',
+    'site:anuntul.ro "cumpar"',
+    '"caut instalator" Iasi OR Bucuresti OR Cluj',
+    '"caut electrician" Iasi OR Bucuresti OR Cluj',
+    '"caut chirie" Iasi OR Bucuresti OR Cluj',
 ]
 
-def fetch_text(url, timeout=15):
+def fetch_text(url, is_reddit=False, timeout=15):
+    ua = "python:cod-robot-ro:v1.0 (by /u/cod_robot)" if is_reddit else "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
     req = urllib.request.Request(url, headers={
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+        "User-Agent": ua,
         "Accept-Language": "ro-RO,ro;q=0.9"
     })
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -153,29 +153,27 @@ def send_client_lead(item, link, source):
 def run():
     items = list()
 
-    # 1. Reddit Romania Live (postari noi din ultimele ore)
     for sub in REDDIT_SUBS:
         try:
             r_url = f"https://{REDDIT_HOST}/r/{sub}/new.json?limit=15"
-            data = json.loads(fetch_text(r_url, timeout=12))
+            data = json.loads(fetch_text(r_url, is_reddit=True, timeout=12))
             for post in data.get("data", {}).get("children", list()):
                 p = post.get("data", {})
                 title = p.get("title", "")
                 selftext = p.get("selftext", "")[:250]
-                link = f"https://{REDDIT_HOST}" + p.get("permalink", "")
+                link = "https://reddit.com" + p.get("permalink", "")
                 full_txt = f"[{sub}] {title} - {selftext}".strip()
                 items.append({"src": "REDDIT", "url": link, "text": full_txt, "phone": clean_phone(full_txt)})
         except Exception as e:
             print("Reddit err:", sub, e)
         time.sleep(0.5)
 
-    # 2. Cautari globale pe tot web-ul romanesc
     for q in CLIENT_QUERIES:
         try:
             rss_url = f"https://{BING_HOST}/search?format=rss&q=" + urllib.parse.quote(q)
-            xml_data = fetch_text(rss_url, timeout=15)
+            xml_data = fetch_text(rss_url, is_reddit=False, timeout=15)
             root = ET.fromstring(xml_data)
-            for item in root.findall(".//item")[:7]:
+            for item in root.findall(".//item")[:6]:
                 title = (item.findtext("title") or "").strip()
                 desc = (item.findtext("description") or "").strip()
                 real_link = decode_bing_url((item.findtext("link") or "").strip())
@@ -183,7 +181,7 @@ def run():
                 items.append({"src": detect_source(real_link), "url": real_link, "text": full_txt, "phone": clean_phone(full_txt)})
         except Exception as e:
             print("RSS err:", e)
-        time.sleep(0.4)
+        time.sleep(0.3)
 
     seen = set()
     unique = [x for x in items if x["url"] and not (x["url"] in seen or seen.add(x["url"]))][:60]
