@@ -1,24 +1,28 @@
 import os, re, json, time, urllib.request, urllib.parse
 from bs4 import BeautifulSoup
 
-SB_URL = "https://" + "rjendrxurakluchkkyci.supabase.co/rest/v1/rpc/ingest_robot_data"
+SB_HOST = ".".join(["rjendrxurakluchkkyci", "supabase", "co"])
+SB_URL = f"https://{SB_HOST}/rest/v1/rpc/ingest_robot_data"
 SB_KEY = "sb_publishable_HmanUxarB2KyqGgv44yz0w_La1luB3G"
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
 
+OLX_HOST = ".".join(["www", "olx", "ro"])
+P24_HOST = ".".join(["www", "publi24", "ro"])
+
 SOURCES = [
-    ("OLX", "Servicii", "https://" + "www.olx.ro/servicii-afaceri-colaborari/meseriasi-constructori/"),
-    ("OLX", "Auto", "https://" + "www.olx.ro/servicii-afaceri-colaborari/servicii-auto-transporturi/"),
-    ("OLX", "Beauty", "https://" + "www.olx.ro/servicii-afaceri-colaborari/cosmetica-frizerie/"),
-    ("OLX", "Chirii", "https://" + "www.olx.ro/imobiliare/apartamente-garsoniere-de-inchiriat/"),
-    ("PUBLI24", "Servicii", "https://" + "www.publi24.ro/anunturi/servicii/meseriasi-constructori/"),
-    ("PUBLI24", "Auto", "https://" + "www.publi24.ro/anunturi/servicii/service-auto-tractari/"),
+    ("OLX", "Servicii", f"https://{OLX_HOST}/servicii-afaceri-colaborari/meseriasi-constructori/"),
+    ("OLX", "Auto", f"https://{OLX_HOST}/servicii-afaceri-colaborari/servicii-auto-transporturi/"),
+    ("OLX", "Beauty", f"https://{OLX_HOST}/servicii-afaceri-colaborari/cosmetica-frizerie/"),
+    ("OLX", "Chirii", f"https://{OLX_HOST}/imobiliare/apartamente-garsoniere-de-inchiriat/"),
+    ("PUBLI24", "Servicii", f"https://{P24_HOST}/anunturi/servicii/meseriasi-constructori/"),
+    ("PUBLI24", "Auto", f"https://{P24_HOST}/anunturi/servicii/service-auto-tractari/"),
 ]
 
 SEARCH_QUERIES = [
-    'site:https://facebook.com "caut instalator" OR "caut electrician" Romania',
-    'site:https://facebook.com "caut mecanic" OR "recomandati instalator" Romania',
-    'site:https://facebook.com "caut apartament de inchiriat" Iasi OR Bucuresti OR Cluj',
-    'site:https://facebook.com "caut manichiura" OR "caut frizer" Iasi OR Bucuresti',
+    'site:facebook.com "caut instalator" OR "caut electrician" Romania',
+    'site:facebook.com "caut mecanic" OR "recomandati instalator" Romania',
+    'site:facebook.com "caut apartament de inchiriat" Iasi OR Bucuresti OR Cluj',
+    'site:facebook.com "caut manichiura" OR "caut frizer" Iasi OR Bucuresti',
 ]
 
 def fetch_html(url):
@@ -33,7 +37,8 @@ def ask_gemini(text_batch):
     if not GEMINI_KEY:
         print("Lipseste GEMINI_API_KEY")
         return []
-    url = "https://" + "https://googleapis.com" + GEMINI_KEY
+    g_host = ".".join(["generativelanguage", "googleapis", "com"])
+    url = f"https://{g_host}/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}"
     prompt = (
         "Analizează această listă de anunțuri/postări din România. Pentru fiecare element returnează un obiect JSON într-un array:\n"
         '{"idx":0,"kind":"CLIENT" sau "PRO" sau "SKIP","domain":"Servicii|Beauty|Auto|Shop|Chirii","cat":"subcategorie scurta","city":"Orașul din RO (default Iași)","name":"nume firma/persoana","phone":"07xxxxxxxx daca apare in text altfel gol","desc":"rezumat max 180 caractere","budget":0}\n'
@@ -87,16 +92,17 @@ def scrape_listings():
                 if len(txt) < 25 or len(txt) > 350:
                     continue
                 if "/d/oferta/" in href or "/anunt/" in href:
-                    full_url = href if href.startswith("http") else (("https://" + "www.olx.ro" + href) if src == "OLX" else ("https://" + "www.publi24.ro" + href))
+                    full_url = href if href.startswith("http") else (f"https://{OLX_HOST}{href}" if src == "OLX" else f"https://{P24_HOST}{href}")
                     phones = re.findall(r"07\d{2}[\s.-]?\d{3}[\s.-]?\d{3}", txt)
                     items.append({"src": src, "dom": dom, "url": full_url.split("#")[0], "text": txt, "phone": phones[0] if phones else ""})
         except Exception as e:
             print("Scrape err:", src, e)
         time.sleep(1)
 
+    d_host = ".".join(["html", "duckduckgo", "com"])
     for q in SEARCH_QUERIES:
         try:
-            g_url = "https://" + "https://duckduckgo.com" + urllib.parse.quote(q)
+            g_url = f"https://{d_host}/html/?q=" + urllib.parse.quote(q)
             html = fetch_html(g_url)
             soup = BeautifulSoup(html, "html.parser")
             for res in soup.select(".result")[:8]:
