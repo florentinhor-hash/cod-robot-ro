@@ -9,13 +9,11 @@ GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 BING_HOST = ".".join(["www", "bing", "com"])
 G_HOST = ".".join(["generativelanguage", "googleapis", "com"])
 ANUNTUL_HOST = ".".join(["www", "anuntul", "ro"])
-PUBLI_HOST = ".".join(["www", "publi24", "ro"])
 LAJUMATE_HOST = ".".join(["lajumate", "ro"])
 
 DIRECT_PAGES = [
     ("ANUNTUL", "Servicii", f"https://{ANUNTUL_HOST}/anunturi-prestari-servicii/toate/judetul-iasi/iasi"),
     ("ANUNTUL", "Servicii", f"https://{ANUNTUL_HOST}/anunturi-prestari-servicii/"),
-    ("PUBLI24", "Servicii", f"https://{PUBLI_HOST}/anunturi/servicii/"),
     ("LAJUMATE", "Servicii", f"https://{LAJUMATE_HOST}/anunturi/servicii/in/iasi"),
     ("LAJUMATE", "Servicii", f"https://{LAJUMATE_HOST}/anunturi/servicii/servicii-diverse"),
 ]
@@ -54,37 +52,48 @@ def clean_phone(text):
             return digits
     return ""
 
-def get_working_gemini_url():
-    list_url = f"https://{G_HOST}/v1beta/models?key={GEMINI_KEY}"
-    try:
-        data = json.loads(fetch_text(list_url, timeout=15))
-        candidates = list()
-        for m in data.get("models", list()):
-            name = m.get("name", "")
-            methods = m.get("supportedGenerationMethods", list())
-            low = name.lower()
-            if "generateContent" in methods and "flash" in low and not any(bad in low for bad in ["tts", "audio", "image", "vision", "8b"]):
-                candidates.append(name)
-        candidates.sort(key=lambda x: ("2.5-flash" not in x, "2.0-flash" not in x, len(x)))
-        if candidates:
-            chosen = candidates.pop(0)
-            print("Model Gemini text activ:", chosen)
-            return f"https://{G_HOST}/v1beta/{chosen}:generateContent?key={GEMINI_KEY}"
-    except Exception as e:
-        print("ListModels err:", e)
-    return f"https://{G_HOST}/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_KEY}"
+def fallback_classify(unique):
+    out = list()
+    for i, x in enumerate(unique):
+        low = x["text"].lower()
+        is_client = any(k in low for k in ["caut ", "recomandati", "recomandați", "am nevoie de", "cautam"])
+        city = "Iași"
+        for c in ["București", "Bucuresti", "Cluj", "Timișoara", "Timisoara", "Brașov", "Brasov", "Constanța", "Constanta", "Galați", "Suceava", "Bacău", "Oradea"]:
+            if c.lower() in low:
+                city = c
+                break
+        cat = "Instalații & Reparații"
+        if "electric" in low: cat = "Electrician"
+        elif "auto" in low or "mecanic" in low or "tractar" in low: cat = "Service & Mecanică"
+        elif "apartament" in low or "garsonier" in low or "chirie" in low: cat = "Apartamente de Închiriat"
+        elif "manichiur" in low or "frizer" in low or "coafor" in low: cat = "Beauty & Îngrijire"
 
-def ask_gemini(text_batch):
+        kind = "CLIENT" if is_client else ("PRO" if x["phone"] else "SKIP")
+        if kind == "SKIP":
+            continue
+        out.append({
+            "idx": i,
+            "kind": kind,
+            "domain": "Chirii" if "Apartamente" in cat else ("Auto" if "Auto" in cat or "Mecanic" in cat else ("Beauty" if "Beauty" in cat else "Servicii")),
+            "cat": cat,
+            "city": city,
+            "name": f"Specialist {cat}" if kind == "PRO" else "Client",
+            "phone": x["phone"],
+            "desc": x["text"][:170],
+            "budget": 0
+        })
+    return out
+
+def ask_gemini(text_batch, unique):
     if not GEMINI_KEY:
-        print("EROARE: Lipseste GEMINI_API_KEY!")
-        return list()
-    url = get_working_gemini_url()
+        return fallback_classify(unique)
+    url = f"https://{G_HOST}/v1/models/gemini-2.5-flash:generateContent?key={GEMINI_KEY}"
     prompt = (
         "Analizează această listă de anunțuri/postări din România. Returnează STRICT un JSON array valid (fără ```json):\n"
         '[{"idx":0,"kind":"CLIENT"|"PRO"|"SKIP","domain":"Servicii|Beauty|Auto|Shop|Chirii","cat":"subcategorie","city":"Orașul (default Iași)","name":"nume firma/om","phone":"07xxxxxxxx daca apare","desc":"rezumat scurt","budget":0}]\n'
         "Reguli:\n"
         "- kind='CLIENT' dacă autorul CAUTĂ să angajeze/cumpere/închirieze ceva.\n"
-        "- kind='PRO' dacă autorul OFERĂ servicii/lucrări/meserie (instalator, electrician, auto, salon etc.).\n"
+        "- kind='PRO' dacă autorul OFERĂ servicii/lucrări/meserie.\n"
         "- Păstrează numărul de telefon 07xxxxxxxx dacă apare la tel: sau în text!\n\n"
         + text_batch
     )
@@ -97,8 +106,8 @@ def ask_gemini(text_batch):
             raw = re.sub(r"^```json|```$", "", raw, flags=re.M).strip()
             return json.loads(raw)
     except Exception as e:
-        print("Gemini err:", e)
-        return list()
+        print("Gemini fallback activat:", e)
+        return fallback_classify(unique)
 
 def send_to_supabase(item, link, source):
     payload = json.dumps({
@@ -126,7 +135,6 @@ def send_to_supabase(item, link, source):
 def run():
     items = list()
 
-    # 1. Pagini reale verificate de anunturi cu numere 07xx in text
     for src, dom, page_url in DIRECT_PAGES:
         try:
             html = fetch_text(page_url, timeout=15)
@@ -144,7 +152,6 @@ def run():
             print("Direct err:", src, e)
         time.sleep(0.5)
 
-    # 2. Cautari RSS pe anunturi si postari clienti Facebook
     for feed_url in RSS_FEEDS:
         try:
             xml_data = fetch_text(feed_url)
@@ -168,8 +175,8 @@ def run():
         return
 
     batch_txt = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text']}" for i, x in enumerate(unique)])
-    analyzed = ask_gemini(batch_txt)
-    print(f"Gemini a clasificat: {len(analyzed)} elemente")
+    analyzed = ask_gemini(batch_txt, unique)
+    print(f"Clasificate si trimise: {len(analyzed)} elemente")
 
     for res in analyzed:
         idx = res.get("idx")
