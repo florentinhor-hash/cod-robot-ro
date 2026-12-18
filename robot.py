@@ -78,7 +78,7 @@ def search_gnews(q, src_tag):
     enc = urllib.parse.quote(q)
     url = f"https://{GN_HOST}/rss/search?q={enc}&hl=ro&gl=RO&ceid=RO:ro"
     root = ET.fromstring(fetch_text(url))
-    for item in root.findall(".//item")[:20]:
+    for item in root.findall(".//item")[:15]:
         t = (item.findtext("title") or "").strip()
         link = (item.findtext("link") or "").strip()
         if t and link:
@@ -95,43 +95,46 @@ def get_gemini_models():
                 if (
                     "generateContent" in m.get("supportedGenerationMethods", [])
                     and "flash" in name
-                    and not any(bad in name for bad in ["tts", "audio", "image", "robotics", "lite-preview"])
+                    and not any(bad in name for bad in ["tts", "audio", "image", "robotics", "2.5-flash"])
                 ):
                     candidates.append(name)
         except Exception as e:
             print("Lista modele err:", e)
-    for fallback in ["models/gemini-flash-latest", "models/gemini-2.5-flash"]:
+    for fallback in ["models/gemini-flash-lite-latest", "models/gemini-flash-latest"]:
         if fallback not in candidates:
             candidates.append(fallback)
-    print("Modele Gemini disponibile:", candidates[:3])
-    return candidates[:3]
+    print("Modele Gemini active:", candidates[:2])
+    return candidates[:2]
 
 def ask_gemini(chunk, kind, models):
     if not GEMINI_KEY or not models:
         return []
-    lines = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text'][:380]}" for i, x in enumerate(chunk)])
+    lines = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text'][:300]}" for i, x in enumerate(chunk)])
     role = (
-        "Păstrează STRICT postările unde o PERSOANĂ / CLIENT caută un meșter, serviciu, chirie sau produs (elimină 100% articolele de presă, știrile politice, reclamele firmelor și anunțurile de angajare)."
+        "Păstrează STRICT postările unde o PERSOANĂ / CLIENT caută un meșter, serviciu, chirie sau produs (elimină știrile, reclamele firmelor și joburile)."
         if kind == "CLIENT" else
-        "Păstrează STRICT anunțurile unde un MEȘTER / FIRMĂ își oferă serviciile (elimină știrile și cererile clienților)."
+        "Păstrează STRICT anunțurile unde un MEȘTER / FIRMĂ își oferă serviciile (elimină știrile și clienții)."
     )
     prompt = (
         f"Filtru C.O.D. România (domenii: Servicii, Beauty, Auto, Shop, Chirii). {role}\n"
-        'Returnează STRICT JSON array valid (sau [] dacă niciuna nu e validă): [{"idx":0,"domain":"Servicii|Beauty|Auto|Shop|Chirii","cat":"subcategorie","city":"Oraș RO","name":"Nume sau Client","phone":"07xxxxxxxx","desc":"rezumat max 180 car","budget":0}]\n\n'
+        'Returnează JSON array: [{"idx":0,"domain":"Servicii|Beauty|Auto|Shop|Chirii","cat":"subcategorie","city":"Oraș RO","name":"Nume sau Client","phone":"07xxxxxxxx","desc":"rezumat max 160 car","budget":0}]\n\n'
         + lines
     )
-    payload = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
+    payload = json.dumps({
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1}
+    }).encode("utf-8")
     for model_name in models:
         ep = f"https://{G_HOST}/v1beta/{model_name}:generateContent?key={GEMINI_KEY}"
         req = urllib.request.Request(ep, data=payload, headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=45) as r:
+            with urllib.request.urlopen(req, timeout=60) as r:
                 res = json.loads(r.read().decode("utf-8"))
                 raw = res["candidates"][0]["content"]["parts"][0]["text"].strip()
-                raw = re.sub(r"^```json|```$", "", raw, flags=re.M).strip()
                 return json.loads(raw)
         except Exception as e:
             print(f"Gemini ({model_name}) err:", e)
+            time.sleep(2.0)
     return []
 
 def send_to_supabase(item, link, src, kind):
@@ -160,20 +163,20 @@ def send_to_supabase(item, link, src, kind):
 def run():
     models = get_gemini_models()
     raw_clients = []
-    for src_tag, q in random.sample(GNEWS_QUERIES, 12):
+    for src_tag, q in random.sample(GNEWS_QUERIES, 8):
         try:
             for src, link, txt in search_gnews(q, src_tag):
                 if not any(b in txt.lower() for b in BLACKLIST):
                     raw_clients.append({"src": src, "url": link, "text": txt, "phone": clean_phone(txt)})
         except Exception as e:
             print(f"GNews ({src_tag}) err:", e)
-        time.sleep(0.8)
+        time.sleep(2.2)
 
     seen = set()
-    uniq_c = [x for x in raw_clients if x["url"] and not (x["url"] in seen or seen.add(x["url"]))][:150]
+    uniq_c = [x for x in raw_clients if x["url"] and not (x["url"] in seen or seen.add(x["url"]))][:72]
     print(f"[CLIENT] Pre-filtrate: {len(uniq_c)}")
-    for st in range(0, len(uniq_c), 25):
-        chunk = uniq_c[st:st + 25]
+    for st in range(0, len(uniq_c), 12):
+        chunk = uniq_c[st:st + 12]
         for res in ask_gemini(chunk, "CLIENT", models):
             i = res.get("idx")
             if i is not None and i < len(chunk):
@@ -183,26 +186,25 @@ def run():
         time.sleep(1.5)
 
     raw_pros = []
-    for src_tag, q in random.sample(PRO_GNEWS, 2):
+    for src_tag, q in random.sample(PRO_GNEWS, 1):
         try:
             for src, link, txt in search_gnews(q, src_tag):
                 if not any(b in txt.lower() for b in BLACKLIST):
                     raw_pros.append({"src": src, "url": link, "text": txt, "phone": clean_phone(txt)})
         except Exception as e:
             print(f"GNews PRO ({src_tag}) err:", e)
-        time.sleep(0.8)
+        time.sleep(2.2)
 
-    uniq_p = [x for x in raw_pros if x["url"] and not (x["url"] in seen or seen.add(x["url"]))][:15]
+    uniq_p = [x for x in raw_pros if x["url"] and not (x["url"] in seen or seen.add(x["url"]))][:12]
     print(f"[PRO] Pre-filtrate: {len(uniq_p)}")
-    for st in range(0, len(uniq_p), 25):
-        chunk = uniq_p[st:st + 25]
+    for st in range(0, len(uniq_p), 12):
+        chunk = uniq_p[st:st + 12]
         for res in ask_gemini(chunk, "PRO", models):
             i = res.get("idx")
             if i is not None and i < len(chunk):
                 orig = chunk[i]
                 if not res.get("phone") and orig["phone"]: res["phone"] = orig["phone"]
                 send_to_supabase(res, orig["url"], orig["src"], "PRO")
-        time.sleep(1.5)
 
 if __name__ == "__main__":
     run()
