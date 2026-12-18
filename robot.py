@@ -199,9 +199,8 @@ def send_client_lead(item, link, source):
         print("SB err:", e)
 
 def run():
-       g_pool = [q for q in ALL_QUERIES if q[0] == "GNEWS"]
+    g_pool = [q for q in ALL_QUERIES if q[0] == "GNEWS"]
     b_pool = [q for q in ALL_QUERIES if q[0] == "BING"]
-
 
     chosen = random.sample(g_pool, 5) + random.sample(b_pool, 4)
 
