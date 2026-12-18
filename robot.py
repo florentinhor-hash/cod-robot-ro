@@ -1,5 +1,6 @@
 import os, re, json, time, random, urllib.request, urllib.parse
 import xml.etree.ElementTree as ET
+from bs4 import BeautifulSoup
 
 SB_HOST = ".".join(["rjendrxurakluchkkyci", "supabase", "co"])
 SB_URL = f"https://{SB_HOST}/rest/v1/rpc/ingest_robot_data"
@@ -18,9 +19,21 @@ S_LAJ = ".".join(["lajumate", "ro"])
 S_ANU = ".".join(["anuntul", "ro"])
 S_SP = ".".join(["forum", "softpedia", "com"])
 
+DIRECT_PAGES = [
+    ("PUBLI24", f"https://www.{S_P24}/anunturi/?q=cumpar"),
+    ("PUBLI24", f"https://www.{S_P24}/anunturi/?q=caut+sa+inchiriez"),
+    ("PUBLI24", f"https://www.{S_P24}/anunturi/?q=caut+instalator"),
+    ("PUBLI24", f"https://www.{S_P24}/anunturi/?q=caut+electrician"),
+    ("PUBLI24", f"https://www.{S_P24}/anunturi/?q=caut+mester"),
+    ("ANUNTUL", f"https://www.{S_ANU}/anunturi-cumparari/"),
+    ("ANUNTUL", f"https://www.{S_ANU}/anunturi-imobiliare/cumparari/"),
+    ("ANUNTUL", f"https://www.{S_ANU}/anunturi-auto-moto/cumparari/"),
+    ("LAJUMATE", f"https://{S_LAJ}/anunturi_cumpar.html"),
+]
+
 CITIES = ["Iasi", "Bucuresti", "Cluj", "Timisoara", "Brasov", "Constanta", "Bacau", "Suceava", "Craiova", "Oradea", "Galati", "Ploiesti"]
 
-BASE_QUERIES = [
+GNEWS_QUERIES = [
     ("FB", f"site:{S_FB} caut instalator"),
     ("FB", f"site:{S_FB} caut electrician"),
     ("FB", f"site:{S_FB} recomandati instalator"),
@@ -37,7 +50,6 @@ BASE_QUERIES = [
     ("FB", f"site:{S_FB} caut frizer OR coafor OR cosmeticiana"),
     ("FB", f"site:{S_FB} caut curatenie apartament"),
     ("FB", f"site:{S_FB} caut transport marfa OR mutari"),
-    ("FB", f"site:{S_FB} caut tamplar OR mobila la comanda"),
     ("FB", f"site:{S_FB} caut reparatii centrale termice"),
     ("FB", f"site:{S_FB} caut aer conditionat montaj"),
     ("REDDIT", f"site:{S_RD} recomandare instalator"),
@@ -45,17 +57,9 @@ BASE_QUERIES = [
     ("REDDIT", f"site:{S_RD} recomandare mecanic OR service"),
     ("REDDIT", f"site:{S_RD} caut chirie apartament OR garsoniera"),
     ("REDDIT", f"site:{S_RD} recomandare mester OR renovare"),
-    ("REDDIT", f"site:{S_RD} recomandare dentist OR dermatolog OR salon"),
     ("OLX", f"site:{S_OLX} cumpar urgent"),
     ("OLX", f"site:{S_OLX} caut sa inchiriez"),
-    ("OLX", f"site:{S_OLX} caut mester OR echipa"),
-    ("PUBLI24", f"site:{S_P24} cumpar"),
-    ("PUBLI24", f"site:{S_P24} caut sa inchiriez"),
-    ("LAJUMATE", f"site:{S_LAJ} cumpar"),
-    ("ANUNTUL", f"site:{S_ANU} cumpar"),
-    ("ANUNTUL", f"site:{S_ANU} caut sa inchiriez"),
     ("FORUM", f"site:{S_SP} recomandare instalator OR electrician OR centrala"),
-    ("FORUM", f"site:{S_SP} recomandare service auto OR mecanic")
 ]
 
 BLACKLIST = [
@@ -83,8 +87,7 @@ def get_seen_urls():
     })
     try:
         with urllib.request.urlopen(req, timeout=15) as r:
-            arr = json.loads(r.read().decode("utf-8"))
-            return set(arr or [])
+            return set(json.loads(r.read().decode("utf-8")) or [])
     except Exception as e:
         print("Seen URLs err:", e)
         return set()
@@ -96,6 +99,30 @@ def clean_phone(text):
         if len(d) == 10 and d.startswith("07") and d != "0700000000":
             return d
     return ""
+
+def scrape_direct_page(src_tag, page_url):
+    out = []
+    html = fetch_text(page_url)
+    soup = BeautifulSoup(html, "html.parser")
+    base_domain = "/".join(page_url.split("/")[:3])
+    for a in soup.find_all("a", href=True):
+        href = a["href"].strip()
+        txt = a.get_text(" ", strip=True)
+        if len(txt) < 22 or len(txt) > 320:
+            continue
+        if href.startswith("/"):
+            href = base_domain + href
+        if not href.startswith("http"):
+            continue
+        if src_tag == "PUBLI24" and "/anunt/" not in href:
+            continue
+        if src_tag == "ANUNTUL" and "-id-" not in href and "/anunt-" not in href:
+            continue
+        if src_tag == "LAJUMATE" and ".html" not in href:
+            continue
+        parent_txt = a.parent.get_text(" ", strip=True)[:350] if a.parent else txt
+        out.append((src_tag, href, parent_txt if len(parent_txt) > len(txt) else txt))
+    return out[:30]
 
 def search_gnews(q, src_tag):
     out = []
@@ -112,10 +139,10 @@ def search_gnews(q, src_tag):
 def ask_gemini(chunk):
     if not GEMINI_KEY:
         return []
-    lines = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text'][:300]}" for i, x in enumerate(chunk)])
+    lines = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text'][:320]}" for i, x in enumerate(chunk)])
     prompt = (
         "Filtru C.O.D. România (domenii: Servicii, Beauty, Auto, Shop, Chirii). "
-        "Păstrează STRICT postările unde o PERSOANĂ / CLIENT caută un meșter, serviciu, chirie sau produs (elimină știrile, reclamele firmelor și joburile).\n"
+        "Păstrează STRICT postările unde o PERSOANĂ / CLIENT caută să cumpere, să închirieze sau să angajeze un meșter/serviciu (elimină știrile, reclamele firmelor, vânzările și joburile).\n"
         'Returnează JSON array: [{"idx":0,"domain":"Servicii|Beauty|Auto|Shop|Chirii","cat":"subcategorie","city":"Oraș RO","name":"Client","phone":"07xxxxxxxx","desc":"rezumat max 160 car","budget":0}]\n\n'
         + lines
     )
@@ -162,14 +189,26 @@ def send_to_supabase(item, link, src):
 def run():
     seen = get_seen_urls()
     print(f"URL-uri deja in baza: {len(seen)}")
+    raw_clients = []
 
-    queries = list(BASE_QUERIES)
+    for src_tag, p_url in random.sample(DIRECT_PAGES, min(4, len(DIRECT_PAGES))):
+        try:
+            for src, link, txt in scrape_direct_page(src_tag, p_url):
+                clean_u = link.split("?")[0].strip()
+                if not clean_u or clean_u in seen: continue
+                if any(b in txt.lower() for b in BLACKLIST): continue
+                seen.add(clean_u)
+                raw_clients.append({"src": src, "url": clean_u, "text": txt, "phone": clean_phone(txt)})
+        except Exception as e:
+            print(f"Direct ({src_tag}) err:", e)
+        time.sleep(1.5)
+
+    queries = list(GNEWS_QUERIES)
     for c in random.sample(CITIES, 4):
         queries.append(("WEB", f"caut instalator OR electrician {c}"))
         queries.append(("WEB", f"caut apartament inchiriat particular {c}"))
 
-    raw_clients = []
-    for src_tag, q in random.sample(queries, min(14, len(queries))):
+    for src_tag, q in random.sample(queries, min(10, len(queries))):
         try:
             for src, link, txt in search_gnews(q, src_tag):
                 clean_u = link.split("?")[0].strip()
@@ -181,7 +220,7 @@ def run():
             print(f"GNews ({src_tag}) err:", e)
         time.sleep(2.0)
 
-    uniq_c = raw_clients[:96]
+    uniq_c = raw_clients[:108]
     print(f"[CLIENT] Postari NOI pentru AI: {len(uniq_c)}")
     for st in range(0, len(uniq_c), 12):
         chunk = uniq_c[st:st + 12]
@@ -191,7 +230,7 @@ def run():
                 orig = chunk[i]
                 if not res.get("phone") and orig["phone"]: res["phone"] = orig["phone"]
                 send_to_supabase(res, orig["url"], orig["src"])
-        time.sleep(1.2)
+        time.sleep(1.0)
 
 if __name__ == "__main__":
     run()
