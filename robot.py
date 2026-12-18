@@ -114,17 +114,7 @@ def is_clean_commercial_intent(text):
 def get_gemini_endpoint():
     if not GEMINI_KEY:
         return ""
-    try:
-        data = json.loads(fetch_text(f"https://{G_HOST}/v1beta/models?key={GEMINI_KEY}", timeout=12))
-        for m in data.get("models", list()):
-            name = m.get("name", "")
-            methods = m.get("supportedGenerationMethods", list())
-            low = name.lower()
-            if "generateContent" in methods and "flash" in low and not any(b in low for b in ["tts", "audio", "image", "vision"]):
-                return f"https://{G_HOST}/v1beta/{name}:generateContent?key={GEMINI_KEY}"
-    except Exception:
-        pass
-    return f"https://{G_HOST}/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_KEY}"
+    return f"https://{G_HOST}/v1beta/models/gemini-2.5-flash-lite:generateContent?key={GEMINI_KEY}"
 
 def fallback_classify(chunk, start_idx):
     out = list()
