@@ -53,12 +53,17 @@ ALL_QUERIES = [
     ("BING", 'site:lajumate.ro "cumpar"'),
 ]
 
-BLACKLIST = [
+    BLACKLIST = [
     "guvern", "parlament", "rectificare", "alegeri", "partid", "psd", "pnl", "usr", "aur",
     "caut oameni", "sa ies", "să ies", "prieteni", "voucher", "cadou", "gratuit", "donatie",
     "angajam", "angajăm", "loc de munca", "loc de muncă", "cv ", "salariu",
     "oferim servicii", "executam", "executăm", "vindem", "inchiriez apartament", "închiriez apartament",
-    "horoscop", "meteo", "fotbal", "liga 1", "accident", "politia", "poliția"
+    "horoscop", "meteo", "fotbal", "liga 1", "accident", "politia", "poliția",
+    "pressone", "digi24", "hotnews", "libertatea", "adevarul", "adevărul", "stirile", "știrile",
+    "protv", "antena", "g4media", "spotmedia", "ziare.com", "observator", "cancan", "click.ro",
+    "favoruri", "sexuale", "escorte", "masaj erotic", "reportaj", "ancheta", "anchetă"
+]
+
 ]
 
 BUY_INTENT = [
