@@ -6,7 +6,6 @@ SB_HOST = ".".join(["rjendrxurakluchkkyci", "supabase", "co"])
 SB_URL = f"https://{SB_HOST}/rest/v1/rpc/ingest_robot_data"
 SB_KEY = "sb_publishable_HmanUxarB2KyqGgv44yz0w_La1luB3G"
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-REGION = os.environ.get("ROBOT_REGION", "ALL").strip().upper()
 
 G_HOST = ".".join(["generativelanguage", "googleapis", "com"])
 BING_HOST = ".".join(["www", "bing", "com"])
@@ -21,18 +20,21 @@ S_LAJ = ".".join(["lajumate", "ro"])
 S_ANU = ".".join(["anuntul", "ro"])
 
 CLIENT_QUERIES = [
-    ("DDG", f"site:{S_FB} caut instalator Iasi OR Bucuresti OR Cluj"),
-    ("DDG", f"site:{S_FB} caut electrician Iasi OR Bucuresti OR Timisoara"),
-    ("DDG", f"site:{S_FB} recomandati un instalator OR electrician"),
-    ("DDG", f"site:{S_FB} caut echipa renovari OR zugrav OR mester"),
+    ("DDG", f"site:{S_FB} caut instalator"),
+    ("DDG", f"site:{S_FB} caut electrician"),
+    ("DDG", f"site:{S_FB} recomandati instalator OR electrician"),
+    ("DDG", f"site:{S_FB} caut echipa renovari OR zugrav"),
     ("DDG", f"site:{S_FB} caut apartament de inchiriat particular"),
-    ("DDG", f"site:{S_FB} caut garsoniera de inchiriat Iasi OR Bucuresti"),
-    ("DDG", f"site:{S_FB} caut mecanic auto OR recomandati service"),
-    ("DDG", f"site:{S_FB} caut manichiura OR frizer OR coafor"),
+    ("DDG", f"site:{S_FB} caut garsoniera de inchiriat"),
+    ("DDG", f"site:{S_FB} caut mecanic auto OR service"),
+    ("DDG", f"site:{S_FB} caut manichiura OR frizer"),
     ("DDG", f"site:{S_RD} recomandare instalator OR electrician OR mecanic"),
-    ("DDG", f"site:{S_RD} caut chirie OR apartament Iasi OR Bucuresti OR Cluj"),
+    ("DDG", f"site:{S_RD} caut chirie OR apartament"),
+    ("BING", f"site:{S_FB} caut instalator Iasi OR Bucuresti OR Cluj"),
+    ("BING", f"site:{S_FB} caut electrician Bucuresti OR Cluj OR Timisoara"),
+    ("BING", f"site:{S_FB} caut apartament inchiriat particular"),
     ("BING", f"site:{S_OLX} cumpar urgent"),
-    ("BING", f"site:{S_OLX} caut sa inchiriez apartament OR garsoniera"),
+    ("BING", f"site:{S_OLX} caut sa inchiriez"),
     ("BING", f"site:{S_P24} cumpar"),
     ("BING", f"site:{S_LAJ} cumpar"),
     ("BING", f"site:{S_ANU} cumpar"),
@@ -40,12 +42,14 @@ CLIENT_QUERIES = [
 ]
 
 PRO_QUERIES = [
-    ("BING", f"site:{S_OLX} instalator sanitar termic 07"),
-    ("BING", f"site:{S_OLX} electrician autorizat 07"),
-    ("BING", f"site:{S_OLX} zugrav amenajari interioare 07"),
-    ("BING", f"site:{S_OLX} tractari auto 07"),
-    ("BING", f"site:{S_P24} instalator electrician 07"),
-    ("BING", f"site:{S_ANU} instalator electrician 07"),
+    ("DDG", f"site:{S_OLX} instalator sanitar termic"),
+    ("DDG", f"site:{S_OLX} electrician autorizat"),
+    ("DDG", f"site:{S_OLX} zugrav amenajari interioare"),
+    ("DDG", f"site:{S_OLX} tractari auto non stop"),
+    ("DDG", f"site:{S_P24} instalator electrician"),
+    ("DDG", f"site:{S_ANU} instalator electrician"),
+    ("BING", f"site:{S_OLX} instalator sanitar"),
+    ("BING", f"site:{S_OLX} electrician autorizat"),
 ]
 
 BLACKLIST = [
@@ -59,7 +63,7 @@ BLACKLIST = [
 ]
 
 BUY_INTENT = [
-    "caut ", "căut", "recomand", "nevoie", "cumpar", "cumpăr", "inchiriez", "închiriez",
+    "caut", "căut", "recomand", "nevoie", "cumpar", "cumpăr", "inchiriez", "închiriez",
     "gasesc", "găsesc", "stie cineva", "știe cineva", "chirie", "inchiriat", "închiriat"
 ]
 def fetch_html(url, data=None, timeout=15):
@@ -131,12 +135,11 @@ def search_bing(q):
 def ask_gemini(chunk, kind):
     if not GEMINI_KEY:
         return []
-    ep = f"https://{G_HOST}/v1beta/models/gemini-2.5-flash-lite:generateContent?key={GEMINI_KEY}"
     lines = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text'][:350]}" for i, x in enumerate(chunk)])
     role = (
         "Păstrează STRICT postările unde un CLIENT caută să cumpere/închirieze/angajeze un meșter (elimină știri, reclame ale firmelor, joburi)."
         if kind == "CLIENT" else
-        "Păstrează STRICT anunțurile unde un MEȘTER / FIRMĂ își oferă serviciile și are telefon 07xx (elimină clienții și știrile)."
+        "Păstrează STRICT anunțurile unde un MEȘTER / FIRMĂ își oferă serviciile (elimină clienții și știrile)."
     )
     prompt = (
         f"Filtru C.O.D. România (domenii: Servicii, Beauty, Auto, Shop, Chirii). {role}\n"
@@ -144,16 +147,18 @@ def ask_gemini(chunk, kind):
         + lines
     )
     payload = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
-    req = urllib.request.Request(ep, data=payload, headers={"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=45) as r:
-            res = json.loads(r.read().decode("utf-8"))
-            raw = res["candidates"][0]["content"]["parts"][0]["text"].strip()
-            raw = re.sub(r"^```json|```$", "", raw, flags=re.M).strip()
-            return json.loads(raw)
-    except Exception as e:
-        print("Gemini err:", e)
-        return []
+    for model in ["gemini-2.5-flash", "gemini-2.0-flash"]:
+        ep = f"https://{G_HOST}/v1beta/models/{model}:generateContent?key={GEMINI_KEY}"
+        req = urllib.request.Request(ep, data=payload, headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=45) as r:
+                res = json.loads(r.read().decode("utf-8"))
+                raw = res["candidates"][0]["content"]["parts"][0]["text"].strip()
+                raw = re.sub(r"^```json|```$", "", raw, flags=re.M).strip()
+                return json.loads(raw)
+        except Exception as e:
+            print(f"Gemini ({model}) err:", e)
+    return []
 
 def send_to_supabase(item, link, src, kind):
     payload = json.dumps({
@@ -188,11 +193,11 @@ def process_batch(queries, kind):
                 if any(b in low for b in BLACKLIST): continue
                 ph = clean_phone(txt)
                 if kind == "CLIENT" and not any(g in low for g in BUY_INTENT): continue
-                if kind == "PRO" and not ph: continue
+                if kind == "PRO" and any(g in low for g in ["caut ", "cumpar ", "cumpăr "]): continue
                 raw_items.append({"src": detect_source(link), "url": link, "text": txt, "phone": ph})
         except Exception as e:
             print(eng, "err:", e)
-        time.sleep(2.5)
+        time.sleep(2.0)
     seen = set()
     uniq = [x for x in raw_items if x["url"] and not (x["url"] in seen or seen.add(x["url"]))][:75]
     print(f"[{kind}] Pre-filtrate: {len(uniq)}")
@@ -207,8 +212,8 @@ def process_batch(queries, kind):
         time.sleep(1.5)
 
 def run():
-    c_sample = random.sample(CLIENT_QUERIES, min(8, len(CLIENT_QUERIES)))
-    p_sample = random.sample(PRO_QUERIES, min(3, len(PRO_QUERIES)))
+    c_sample = random.sample(CLIENT_QUERIES, min(10, len(CLIENT_QUERIES)))
+    p_sample = random.sample(PRO_QUERIES, min(4, len(PRO_QUERIES)))
     process_batch(c_sample, "CLIENT")
     process_batch(p_sample, "PRO")
 
