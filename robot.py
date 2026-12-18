@@ -1,4 +1,4 @@
-import os, re, json, time, urllib.request, urllib.parse
+import os, re, json, time, random, base64, urllib.request, urllib.parse
 import xml.etree.ElementTree as ET
 
 SB_HOST = ".".join(["rjendrxurakluchkkyci", "supabase", "co"])
@@ -8,36 +8,89 @@ GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
 G_HOST = ".".join(["generativelanguage", "googleapis", "com"])
 GNEWS_HOST = ".".join(["news", "google", "com"])
-PULLPUSH_HOST = ".".join(["api", "pullpush", "io"])
-ANUNTUL_HOST = ".".join(["www", "anuntul", "ro"])
-LAJUMATE_HOST = ".".join(["lajumate", "ro"])
+BING_HOST = ".".join(["www", "bing", "com"])
 
-REDDIT_SUBS = ["Romania", "iasi", "bucuresti", "cluj", "timisoara", "AutoRO"]
-
-GNEWS_QUERIES = [
-    '"caut instalator" OR "caut electrician"',
-    '"caut mecanic" OR "recomandati service auto"',
-    '"caut echipa renovari" OR "caut zugrav" OR "caut mester"',
-    '"caut apartament de inchiriat" OR "caut garsoniera"',
-    '"caut manichiura" OR "recomandati salon" OR "caut frizer"',
-    '"cumpar urgent" OR "caut sa cumpar" Romania',
-    'site:facebook.com "caut instalator" OR "caut electrician"',
-    'site:facebook.com "caut apartament" OR "caut mecanic"',
+ALL_QUERIES = [
+    ("GNEWS", '"caut instalator" Iasi OR Bucuresti OR Cluj'),
+    ("GNEWS", '"caut instalator" Timisoara OR Brasov OR Constanta'),
+    ("GNEWS", '"caut instalator" Suceava OR Bacau OR Galati OR Oradea'),
+    ("GNEWS", '"caut electrician" Iasi OR Bucuresti OR Cluj'),
+    ("GNEWS", '"caut electrician" Timisoara OR Brasov OR Constanta'),
+    ("GNEWS", '"caut desfundare" OR "caut centrala termica" Romania'),
+    ("GNEWS", '"caut echipa renovari" OR "caut zugrav" OR "caut mester" Romania'),
+    ("GNEWS", '"caut tamplar" OR "caut mobila la comanda" Romania'),
+    ("GNEWS", '"caut firma curatenie" OR "spalatorie canapele" Romania'),
+    ("GNEWS", '"caut deblocari usi" OR "lacatus" Romania'),
+    ("BING", 'site:facebook.com "caut instalator"'),
+    ("BING", 'site:facebook.com "caut electrician"'),
+    ("BING", 'site:facebook.com "recomandati un instalator"'),
+    ("BING", 'site:facebook.com "caut echipa renovari"'),
+    ("GNEWS", '"caut apartament de inchiriat" Iasi OR Suceava OR Bacau'),
+    ("GNEWS", '"caut apartament de inchiriat" Bucuresti OR Brasov OR Constanta'),
+    ("GNEWS", '"caut apartament de inchiriat" Cluj OR Timisoara OR Oradea'),
+    ("GNEWS", '"caut garsoniera de inchiriat" proprietar Romania'),
+    ("GNEWS", '"caut chirie" camera OR garsoniera Romania'),
+    ("BING", 'site:facebook.com "caut apartament de inchiriat"'),
+    ("BING", 'site:facebook.com "caut garsoniera de inchiriat"'),
+    ("GNEWS", '"caut mecanic" Iasi OR Bucuresti OR Cluj'),
+    ("GNEWS", '"recomandati service auto" OR "caut tinichigiu" Romania'),
+    ("GNEWS", '"caut tractari auto" OR "caut vulcanizare" Romania'),
+    ("GNEWS", '"caut piesa auto" OR "caut dezmembrari" Romania'),
+    ("BING", 'site:facebook.com "caut mecanic"'),
+    ("BING", 'site:facebook.com "recomandati service auto"'),
+    ("GNEWS", '"caut manichiura" OR "caut unghii" Iasi OR Bucuresti OR Cluj'),
+    ("GNEWS", '"caut frizer" OR "recomandati coafor" Iasi OR Bucuresti'),
+    ("GNEWS", '"recomandati salon" cosmetica OR epilare Romania'),
+    ("BING", 'site:facebook.com "caut manichiura"'),
+    ("BING", 'site:facebook.com "caut frizer"'),
+    ("GNEWS", '"cumpar urgent" telefon OR laptop Romania'),
+    ("GNEWS", '"cumpar urgent" masina OR auto Romania'),
+    ("GNEWS", '"caut sa cumpar" mobila OR electrocasnice Romania'),
+    ("BING", 'site:olx.ro "cumpar urgent"'),
+    ("BING", 'site:olx.ro "caut sa inchiriez"'),
+    ("BING", 'site:publi24.ro "cumpar"'),
+    ("BING", 'site:anuntul.ro "cumpar"'),
+    ("BING", 'site:lajumate.ro "cumpar"'),
 ]
 
-DIRECT_BUY_PAGES = [
-    ("ANUNTUL", f"https://{ANUNTUL_HOST}/anunturi-cumparari/"),
-    ("ANUNTUL", f"https://{ANUNTUL_HOST}/anunturi-prestari-servicii/toate/judetul-iasi/iasi"),
-    ("LAJUMATE", f"https://{LAJUMATE_HOST}/anunturi/servicii/in/iasi"),
+BLACKLIST = [
+    "guvern", "parlament", "rectificare", "alegeri", "partid", "psd", "pnl", "usr", "aur",
+    "caut oameni", "sa ies", "să ies", "prieteni", "voucher", "cadou", "gratuit", "donatie",
+    "angajam", "angajăm", "loc de munca", "loc de muncă", "cv ", "salariu",
+    "oferim servicii", "executam", "executăm", "vindem", "inchiriez apartament", "închiriez apartament",
+    "horoscop", "meteo", "fotbal", "liga 1", "accident", "politia", "poliția"
 ]
 
+BUY_INTENT = [
+    "caut ", "căut", "recomand", "nevoie", "cumpar", "cumpăr", "inchiriez", "închiriez",
+    "gasesc", "găsesc", "stie cineva", "știe cineva", "chirie", "inchiriat", "închiriat"
+]
 def fetch_text(url, timeout=15):
     req = urllib.request.Request(url, headers={
-        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
-        "Accept": "*/*"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ro-RO,ro;q=0.9"
     })
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read().decode("utf-8", errors="ignore")
+
+def decode_bing_url(link):
+    if "bing.com" in link and "u=a1" in link:
+        try:
+            part = link.split("u=a1")[1].split("&")[0]
+            pad = "=" * ((4 - len(part) % 4) % 4)
+            return base64.urlsafe_b64decode(part + pad).decode("utf-8", errors="ignore")
+        except Exception:
+            pass
+    return link
+
+def detect_source(url):
+    u = url.lower()
+    if "facebook.com" in u: return "FB"
+    if "olx.ro" in u: return "OLX"
+    if "publi24.ro" in u: return "PUBLI24"
+    if "lajumate.ro" in u: return "LAJUMATE"
+    if "anuntul.ro" in u: return "ANUNTUL"
+    return "WEB"
 
 def clean_phone(text):
     m = re.findall(r"(?:\+4|004)?(07\d{2}[\s.\-/]?\d{3}[\s.\-/]?\d{3})", text or "")
@@ -47,21 +100,38 @@ def clean_phone(text):
             return digits
     return ""
 
-def fallback_clients(unique):
+def is_clean_commercial_intent(text):
+    low = text.lower()
+    if any(bad in low for bad in BLACKLIST):
+        return False
+    return any(good in low for good in BUY_INTENT)
+
+def get_gemini_endpoint():
+    if not GEMINI_KEY:
+        return ""
+    try:
+        data = json.loads(fetch_text(f"https://{G_HOST}/v1beta/models?key={GEMINI_KEY}", timeout=12))
+        for m in data.get("models", list()):
+            name = m.get("name", "")
+            methods = m.get("supportedGenerationMethods", list())
+            low = name.lower()
+            if "generateContent" in methods and "flash" in low and not any(b in low for b in ["tts", "audio", "image", "vision"]):
+                return f"https://{G_HOST}/v1beta/{name}:generateContent?key={GEMINI_KEY}"
+    except Exception:
+        pass
+    return f"https://{G_HOST}/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_KEY}"
+
+def fallback_classify(chunk, start_idx):
     out = list()
-    buy_words = ["caut", "recomand", "nevoie", "cumpar", "cumpăr", "gasesc", "găsesc", "stie cineva", "știe cineva", "unde ", "cat costa", "cât costă", "chirie", "inchiriat", "închiriat"]
-    for i, x in enumerate(unique):
+    for i, x in enumerate(chunk):
         low = x["text"].lower()
-        if not any(b in low for b in buy_words):
-            continue
         city = "Iași"
         for c in ["București", "Bucuresti", "Cluj", "Timișoara", "Timisoara", "Brașov", "Brasov", "Constanța", "Constanta", "Galați", "Suceava", "Bacău", "Oradea", "Sibiu", "Craiova", "Ploiești"]:
             if c.lower() in low:
                 city = c
                 break
-        domain = "Servicii"
-        cat = "Cerere Servicii"
-        if any(w in low for w in ["apartament", "garsonier", "chirie", "camera", "imobiliar"]):
+        domain, cat = "Servicii", "Cerere Servicii"
+        if any(w in low for w in ["apartament", "garsonier", "chirie", "camera"]):
             domain, cat = "Chirii", "Caut Chirie"
         elif any(w in low for w in ["auto", "mecanic", "masina", "mașină", "piesa", "anvelope", "tractar"]):
             domain, cat = "Auto", "Auto & Piese"
@@ -71,40 +141,39 @@ def fallback_clients(unique):
             domain, cat = "Shop", "Cumpăr Produse"
 
         out.append({
-            "idx": i,
-            "kind": "CLIENT",
+            "idx": start_idx + i,
             "domain": domain,
             "cat": cat,
             "city": city,
-            "name": "Client",
             "phone": x["phone"],
             "desc": x["text"][:220],
             "budget": 0
         })
     return out
 
-def ask_gemini_clients(text_batch, unique):
-    if not GEMINI_KEY:
-        return fallback_clients(unique)
-    url = f"https://{G_HOST}/v1/models/gemini-2.5-flash:generateContent?key={GEMINI_KEY}"
+def ask_gemini_batch(endpoint, chunk, start_idx):
+    if not endpoint:
+        return fallback_classify(chunk, start_idx)
+    batch_txt = "\n".join([f"[{start_idx + i}] ({x['src']} | tel:{x['phone']}) {x['text']}" for i, x in enumerate(chunk)])
     prompt = (
-        "Ești un filtru de CERERI DE CUMPĂRARE / SERVICII din România. Extrage postările în care cineva CAUTĂ un meșter, un serviciu, o chirie, o recomandare sau vrea să cumpere ceva.\n"
-        "Ignoră știrile politice sau reclamele firmelor!\n"
+        "Ești filtrul comercial al platformei C.O.D. România (domenii: Servicii, Beauty, Auto, Shop, Chirii).\n"
+        "Păstrează STRICT postările în care un CLIENT real caută să plătească pentru: meșteri/instalații/renovări, închiriere apartament/garsonieră, service/piese auto, salon beauty sau cumpărare produse.\n"
+        "ELIMINĂ COMPLET: știri, politică, discuții generale, întâlniri/prietenii, angajări (joburi), vouchere/gratis sau reclame ale firmelor care își vând serviciile!\n"
         "Returnează STRICT un JSON array valid (fără ```json):\n"
-        '[{"idx":0,"kind":"CLIENT","domain":"Servicii|Beauty|Auto|Shop|Chirii","cat":"subcategorie","city":"Orașul din RO (default Iași)","name":"Client","phone":"07xxxxxxxx daca apare","desc":"ce cauta clientul (max 200 caractere)","budget":0}]\n\n'
-        + text_batch
+        '[{"idx":0,"domain":"Servicii|Beauty|Auto|Shop|Chirii","cat":"subcategorie scurta","city":"Orașul din RO (default Iași)","phone":"07xxxxxxxx daca apare","desc":"rezumat clar max 180 caractere","budget":0}]\n\n'
+        + batch_txt
     )
     body = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(endpoint, data=body, headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=40) as r:
+        with urllib.request.urlopen(req, timeout=45) as r:
             res = json.loads(r.read().decode("utf-8"))
             raw = res.get("candidates").pop(0).get("content").get("parts").pop(0).get("text").strip()
             raw = re.sub(r"^```json|```$", "", raw, flags=re.M).strip()
             return json.loads(raw)
     except Exception as e:
-        print("Gemini fallback activat:", e)
-        return fallback_clients(unique)
+        print("Gemini fallback:", e)
+        return fallback_classify(chunk, start_idx)
 
 def send_client_lead(item, link, source):
     payload = json.dumps({
@@ -125,69 +194,52 @@ def send_client_lead(item, link, source):
     })
     try:
         with urllib.request.urlopen(req, timeout=15) as r:
-            print("Client salvat:", r.read().decode())
+            print("Saved:", r.read().decode())
     except Exception as e:
         print("SB err:", e)
 
 def run():
+    g_pool = [q for q in ALL_QUERIES if q[0] == "GNEWS"]
+    b_pool = [q for q in ALL_QUERIES if q[0] == "BING"]
+    chosen = random.sample(g_pool, 5) + random.sample(b_pool, 4)
+
     items = list()
-
-    # 1. PullPush API (Reddit Romania fara blocaj 403)
-    for sub in REDDIT_SUBS:
+    for engine, q in chosen:
         try:
-            api_url = f"https://{PULLPUSH_HOST}/reddit/search/submission/?subreddit={sub}&size=15&sort=desc"
-            data = json.loads(fetch_text(api_url, timeout=15))
-            for p in data.get("data", list()):
-                title = p.get("title", "")
-                selftext = (p.get("selftext") or "")[:250]
-                link = p.get("full_link") or ("https://reddit.com" + p.get("permalink", ""))
-                full_txt = f"[{sub}] {title} - {selftext}".strip()
-                items.append({"src": "REDDIT", "url": link, "text": full_txt, "phone": clean_phone(full_txt)})
-        except Exception as e:
-            print("PullPush err:", sub, e)
-        time.sleep(0.3)
-
-    # 2. Google News Romania RSS (nu blocheaza niciodata)
-    for q in GNEWS_QUERIES:
-        try:
-            rss_url = f"https://{GNEWS_HOST}/rss/search?q={urllib.parse.quote(q)}&hl=ro&gl=RO&ceid=RO:ro"
-            xml_data = fetch_text(rss_url, timeout=15)
+            if engine == "GNEWS":
+                url = f"https://{GNEWS_HOST}/rss/search?q={urllib.parse.quote(q)}&hl=ro&gl=RO&ceid=RO:ro"
+            else:
+                url = f"https://{BING_HOST}/search?format=rss&q={urllib.parse.quote(q)}"
+            xml_data = fetch_text(url, timeout=15)
             root = ET.fromstring(xml_data)
-            for item in root.findall(".//item")[:6]:
+            for item in root.findall(".//item")[:15]:
                 title = (item.findtext("title") or "").strip()
-                link = (item.findtext("link") or "").strip()
-                src = "FB" if "facebook.com" in link else "WEB"
-                items.append({"src": src, "url": link, "text": title, "phone": clean_phone(title)})
-        except Exception as e:
-            print("GNews err:", e)
-        time.sleep(0.3)
-
-    # 3. Pagini directe de cumparari / cereri din Romania
-    for src, page_url in DIRECT_BUY_PAGES:
-        try:
-            html = fetch_text(page_url, timeout=15)
-            clean_txt = " ".join(re.sub(r"<[^>]+>", " ", html).split())
-            for m in re.finditer(r"(?:\+4|004)?(07\d{2}[\s.\-/]?\d{3}[\s.\-/]?\d{3})", clean_txt):
-                ph = clean_phone(m.group(0))
-                if not ph:
+                desc = (item.findtext("description") or "").strip()
+                raw_link = (item.findtext("link") or "").strip()
+                link = decode_bing_url(raw_link) if engine == "BING" else raw_link
+                full_txt = f"{title} - {desc}".strip(" -") if desc and engine == "BING" else title
+                if not is_clean_commercial_intent(full_txt):
                     continue
-                snippet = clean_txt[max(0, m.start() - 160):min(len(clean_txt), m.end() + 160)]
-                items.append({"src": src, "url": f"{page_url}#{ph}", "text": snippet, "phone": ph})
+                items.append({"src": detect_source(link), "url": link, "text": full_txt, "phone": clean_phone(full_txt)})
         except Exception as e:
-            print("Direct err:", src, e)
-        time.sleep(0.3)
+            print(f"{engine} err:", e)
+        time.sleep(2.5)
 
     seen = set()
-    unique = [x for x in items if x["url"] and not (x["url"] in seen or seen.add(x["url"]))][:65]
-    print(f"Total postari analizate: {len(unique)}")
+    unique = [x for x in items if x["url"] and not (x["url"] in seen or seen.add(x["url"]))][:120]
+    print(f"Postari comerciale pre-filtrate: {len(unique)}")
     if not unique:
         return
 
-    batch_txt = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text']}" for i, x in enumerate(unique)])
-    clients = ask_gemini_clients(batch_txt, unique)
-    print(f"Cereri reale de clienti gasite: {len(clients)}")
+    endpoint = get_gemini_endpoint()
+    all_clients = list()
+    for start in range(0, len(unique), 25):
+        chunk = unique[start:start + 25]
+        all_clients.extend(ask_gemini_batch(endpoint, chunk, start))
+        time.sleep(1.5)
 
-    for res in clients:
+    print(f"Cereri curate aprobate pentru C.O.D.: {len(all_clients)}")
+    for res in all_clients:
         idx = res.get("idx")
         if idx is None or idx >= len(unique):
             continue
