@@ -16,6 +16,9 @@ GN_HOST = ".".join(["news", "google", "com"])
 S_FB = ".".join(["facebook", "com"])
 S_RD = ".".join(["reddit", "com"])
 S_GUM = ".".join(["gumtree", "com"])
+S_MN = ".".join(["mumsnet", "com"])
+S_DIY = ".".join(["diynot", "com"])
+S_ND = ".".join(["nextdoor", "co", "uk"])
 
 DIRECT_PAGES_UK = [
     ("GUMTREE_UK", f"https://www.{S_GUM}/search?search_category=all&search_location=london&q=wanted+plumber"),
@@ -27,24 +30,25 @@ DIRECT_PAGES_UK = [
 ]
 
 GNEWS_QUERIES_UK = [
-    ("FB_UK", f"site:{S_FB} London looking for plumber when:1d"),
-    ("FB_UK", f"site:{S_FB} London recommend plumber OR heating engineer when:1d"),
-    ("FB_UK", f"site:{S_FB} London boiler repair OR water leak when:1d"),
-    ("FB_UK", f"site:{S_FB} London blocked drain OR drain unblocking when:1d"),
-    ("FB_UK", f"site:{S_FB} London blocked sink OR blocked toilet when:1d"),
-    ("FB_UK", f"site:{S_FB} London looking for builder OR handyman when:1d"),
-    ("FB_UK", f"site:{S_FB} London looking for painter OR decorator when:1d"),
-    ("FB_UK", f"site:{S_FB} London looking for plasterer OR tiler when:1d"),
-    ("FB_UK", f"site:{S_FB} London bathroom renovation OR kitchen fitter when:1d"),
-    ("REDDIT_UK", f"site:{S_RD} London recommend plumber OR boiler when:1d"),
-    ("REDDIT_UK", f"site:{S_RD} London blocked drain OR drainage when:1d"),
-    ("REDDIT_UK", f"site:{S_RD} London recommend builder OR handyman OR decorator when:1d"),
-    ("REDDIT_UK", f"site:{S_RD} DIYUK London plumber OR plasterer OR tiler when:1d"),
+    ("FB_UK", f"site:{S_FB} London looking for plumber OR gas engineer when:3d"),
+    ("FB_UK", f"site:{S_FB} London recommend plumber OR boiler repair when:3d"),
+    ("FB_UK", f"site:{S_FB} London blocked drain OR blocked sink OR blocked toilet when:3d"),
+    ("FB_UK", f"site:{S_FB} London looking for handyman OR builder when:3d"),
+    ("FB_UK", f"site:{S_FB} London looking for painter OR decorator OR plasterer when:3d"),
+    ("FB_UK", f"site:{S_FB} London looking for tiler OR bathroom fitter when:3d"),
+    ("REDDIT_UK", f"site:{S_RD} London plumber OR boiler OR leak when:3d"),
+    ("REDDIT_UK", f"site:{S_RD} London blocked drain OR drainage when:3d"),
+    ("REDDIT_UK", f"site:{S_RD} London handyman OR builder OR decorator OR plasterer when:3d"),
+    ("REDDIT_UK", f"site:{S_RD} DIYUK London plumber OR builder OR tiler when:3d"),
+    ("FORUM_UK", f"site:{S_MN} London recommend plumber OR builder OR handyman when:3d"),
+    ("FORUM_UK", f"site:{S_DIY} London plumber OR blocked drain OR boiler when:3d"),
+    ("NEXTDOOR_UK", f"site:{S_ND} London plumber OR handyman OR blocked drain when:3d"),
 ]
 
 BLACKLIST_UK = [
     "hiring", "vacancy", "vacancies", "job alert", "apply now", "salary", "full time", "part time",
-    "cscs", "cv ", "recruitment", "apprentice",
+    "cscs", "cv ", "recruitment", "apprentice", "subcontractor", "labourer", "multiskilled",
+    "caut echipa", "muncitori", "angajam", "permis", "rigips", "zugraveli",
     "bbc news", "guardian", "telegraph", "daily mail", "evening standard", "metro.co.uk",
     "football", "premier league", "horoscope", "weather", "free voucher", "giveaway"
 ]
@@ -113,51 +117,47 @@ def ask_ai_uk(chunk):
     lines = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text'][:320]}" for i, x in enumerate(chunk)])
     prompt = (
         "Strict filter for C.O.D. London UK (domain: Servicii). "
-        "Keep ONLY posts where a PRIVATE HOMEOWNER / TENANT / CLIENT in London UK is looking to hire a tradesperson in one of these 3 categories ONLY: "
+        "Keep ONLY English-language posts where a PRIVATE HOMEOWNER / TENANT / CLIENT in London UK is looking to hire a tradesperson in one of these 3 categories ONLY: "
         "'Plumbing & Heating' (plumber, boiler, leak, radiator, tap), "
         "'Drainage & Jetting' (blocked drain, blocked sink/toilet, drain unblocking, sewer), "
         "'Building & Renovation' (builder, handyman, painter, decorator, plasterer, tiler, bathroom/kitchen refurbishment). "
-        "REJECT all company advertisements, job vacancies, news articles, and posts outside London.\n"
-        'Return JSON array: [{"idx":0,"domain":"Servicii","cat":"Plumbing & Heating|Drainage & Jetting|Building & Renovation","city":"London","name":"Client","phone":"07xxxxxxxxx","desc":"Clear UK English summary max 160 chars","budget":0}]\n\n'
+        "REJECT all Romanian posts, company advertisements, contractors recruiting workers/teams, job vacancies, news articles, and posts outside London.\n"
+        'Return ONLY a valid JSON array: [{"idx":0,"domain":"Servicii","cat":"Plumbing & Heating|Drainage & Jetting|Building & Renovation","city":"London","name":"Client","phone":"07xxxxxxxxx","desc":"Clear UK English summary max 160 chars","budget":0}]\n\n'
         + lines
     )
-    if GEMINI_KEY:
-        for model_name in ["models/gemma-3-27b-it", "models/gemini-flash-latest"]:
-            gen_cfg = {"temperature": 0.1}
-            if not model_name.endswith("gemma-3-27b-it"):
-                gen_cfg["responseMimeType"] = "application/json"
-            payload = json.dumps({
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": gen_cfg
-            }).encode("utf-8")
-            ep = f"https://{G_HOST}/v1beta/{model_name}:generateContent?key={GEMINI_KEY}"
-            req = urllib.request.Request(ep, data=payload, headers={"Content-Type": "application/json"})
-            try:
-                with urllib.request.urlopen(req, timeout=45) as r:
-                    res = json.loads(r.read().decode("utf-8"))
-                    raw = res["candidates"][0]["content"]["parts"][0]["text"].strip()
-                    m = re.search(r"\[.*\]", raw, re.S)
-                    return json.loads(m.group(0)) if m else json.loads(raw)
-            except Exception as e:
-                print(f"Gemini ({model_name}) err:", e)
-                time.sleep(1.5)
     if GROQ_KEY:
-        g_payload = json.dumps({
-            "model": "llama-3.1-8b-instant",
-            "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0.1
+        for g_model in ["llama-3.1-8b-instant", "openai/gpt-oss-20b"]:
+            g_payload = json.dumps({
+                "model": g_model,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.1
+            }).encode("utf-8")
+            g_req = urllib.request.Request(f"https://{GQ_HOST}/openai/v1/chat/completions", data=g_payload, headers={
+                "Content-Type": "application/json", "Authorization": "Bearer " + GROQ_KEY
+            })
+            try:
+                with urllib.request.urlopen(g_req, timeout=45) as r:
+                    res = json.loads(r.read().decode("utf-8"))
+                    raw = res["choices"][0]["message"]["content"].strip()
+                    m = re.search(r"\[.*\]", raw, re.S)
+                    return json.loads(m.group(0)) if m else []
+            except Exception as e:
+                print(f"Groq ({g_model}) err:", e)
+                time.sleep(1.5)
+    if GEMINI_KEY:
+        payload = json.dumps({
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1}
         }).encode("utf-8")
-        g_req = urllib.request.Request(f"https://{GQ_HOST}/openai/v1/chat/completions", data=g_payload, headers={
-            "Content-Type": "application/json", "Authorization": "Bearer " + GROQ_KEY
-        })
+        ep = f"https://{G_HOST}/v1beta/models/gemini-flash-latest:generateContent?key={GEMINI_KEY}"
+        req = urllib.request.Request(ep, data=payload, headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(g_req, timeout=45) as r:
+            with urllib.request.urlopen(req, timeout=75) as r:
                 res = json.loads(r.read().decode("utf-8"))
-                raw = res["choices"][0]["message"]["content"].strip()
-                m = re.search(r"\[.*\]", raw, re.S)
-                return json.loads(m.group(0)) if m else []
+                raw = res["candidates"][0]["content"]["parts"][0]["text"].strip()
+                return json.loads(raw)
         except Exception as e:
-            print("Groq fallback err:", e)
+            print("Gemini fallback err:", e)
     return []
 
 def send_to_supabase_uk(item, link, src):
@@ -191,7 +191,7 @@ def run():
     print(f"[UK] URL-uri deja in baza: {len(seen)}")
     raw_clients = []
 
-    for src_tag, p_url in random.sample(DIRECT_PAGES_UK, min(4, len(DIRECT_PAGES_UK))):
+    for src_tag, p_url in random.sample(DIRECT_PAGES_UK, min(3, len(DIRECT_PAGES_UK))):
         try:
             for src, link, txt in scrape_gumtree(src_tag, p_url):
                 clean_u = link.split("?")[0].strip()
@@ -201,9 +201,9 @@ def run():
                 raw_clients.append({"src": src, "url": clean_u, "text": txt, "phone": clean_uk_phone(txt)})
         except Exception as e:
             print(f"Gumtree ({src_tag}) err:", e)
-        time.sleep(1.8)
+        time.sleep(2.5)
 
-    for src_tag, q in random.sample(GNEWS_QUERIES_UK, min(8, len(GNEWS_QUERIES_UK))):
+    for src_tag, q in random.sample(GNEWS_QUERIES_UK, min(5, len(GNEWS_QUERIES_UK))):
         try:
             for src, link, txt in search_gnews_uk(q, src_tag):
                 clean_u = link.split("?")[0].strip()
@@ -213,10 +213,10 @@ def run():
                 raw_clients.append({"src": src, "url": clean_u, "text": txt, "phone": clean_uk_phone(txt)})
         except Exception as e:
             print(f"GNews UK ({src_tag}) err:", e)
-        time.sleep(2.0)
+        time.sleep(4.5)
 
     uniq_c = raw_clients[:60]
-    print(f"[UK LONDON] Postari NOI (ultimele 24h) pentru AI: {len(uniq_c)}")
+    print(f"[UK LONDON] Postari NOI pentru AI: {len(uniq_c)}")
     for st in range(0, len(uniq_c), 15):
         chunk = uniq_c[st:st + 15]
         for res in ask_ai_uk(chunk):
@@ -226,7 +226,7 @@ def run():
                 if not res.get("phone") and orig["phone"]:
                     res["phone"] = orig["phone"]
                 send_to_supabase_uk(res, orig["url"], orig["src"])
-        time.sleep(2.5)
+        time.sleep(2.0)
 
 if __name__ == "__main__":
     run()
