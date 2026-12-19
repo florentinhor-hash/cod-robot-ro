@@ -27,19 +27,19 @@ DIRECT_PAGES_UK = [
 ]
 
 GNEWS_QUERIES_UK = [
-    ("FB_UK", f"site:{S_FB} London looking for plumber"),
-    ("FB_UK", f"site:{S_FB} London recommend plumber OR heating engineer"),
-    ("FB_UK", f"site:{S_FB} London boiler repair OR water leak"),
-    ("FB_UK", f"site:{S_FB} London blocked drain OR drain unblocking"),
-    ("FB_UK", f"site:{S_FB} London blocked sink OR blocked toilet"),
-    ("FB_UK", f"site:{S_FB} London looking for builder OR handyman"),
-    ("FB_UK", f"site:{S_FB} London looking for painter OR decorator"),
-    ("FB_UK", f"site:{S_FB} London looking for plasterer OR tiler"),
-    ("FB_UK", f"site:{S_FB} London bathroom renovation OR kitchen fitter"),
-    ("REDDIT_UK", f"site:{S_RD} London recommend plumber OR boiler"),
-    ("REDDIT_UK", f"site:{S_RD} London blocked drain OR drainage"),
-    ("REDDIT_UK", f"site:{S_RD} London recommend builder OR handyman OR decorator"),
-    ("REDDIT_UK", f"site:{S_RD} DIYUK London plumber OR plasterer OR tiler"),
+    ("FB_UK", f"site:{S_FB} London looking for plumber when:1d"),
+    ("FB_UK", f"site:{S_FB} London recommend plumber OR heating engineer when:1d"),
+    ("FB_UK", f"site:{S_FB} London boiler repair OR water leak when:1d"),
+    ("FB_UK", f"site:{S_FB} London blocked drain OR drain unblocking when:1d"),
+    ("FB_UK", f"site:{S_FB} London blocked sink OR blocked toilet when:1d"),
+    ("FB_UK", f"site:{S_FB} London looking for builder OR handyman when:1d"),
+    ("FB_UK", f"site:{S_FB} London looking for painter OR decorator when:1d"),
+    ("FB_UK", f"site:{S_FB} London looking for plasterer OR tiler when:1d"),
+    ("FB_UK", f"site:{S_FB} London bathroom renovation OR kitchen fitter when:1d"),
+    ("REDDIT_UK", f"site:{S_RD} London recommend plumber OR boiler when:1d"),
+    ("REDDIT_UK", f"site:{S_RD} London blocked drain OR drainage when:1d"),
+    ("REDDIT_UK", f"site:{S_RD} London recommend builder OR handyman OR decorator when:1d"),
+    ("REDDIT_UK", f"site:{S_RD} DIYUK London plumber OR plasterer OR tiler when:1d"),
 ]
 
 BLACKLIST_UK = [
@@ -122,19 +122,25 @@ def ask_ai_uk(chunk):
         + lines
     )
     if GEMINI_KEY:
-        payload = json.dumps({
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1}
-        }).encode("utf-8")
-        ep = f"https://{G_HOST}/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_KEY}"
-        req = urllib.request.Request(ep, data=payload, headers={"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=45) as r:
-                res = json.loads(r.read().decode("utf-8"))
-                raw = res["candidates"][0]["content"]["parts"][0]["text"].strip()
-                return json.loads(raw)
-        except Exception as e:
-            print("Gemini 2.5 Flash err:", e)
+        for model_name in ["models/gemma-3-27b-it", "models/gemini-flash-latest"]:
+            gen_cfg = {"temperature": 0.1}
+            if not model_name.endswith("gemma-3-27b-it"):
+                gen_cfg["responseMimeType"] = "application/json"
+            payload = json.dumps({
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": gen_cfg
+            }).encode("utf-8")
+            ep = f"https://{G_HOST}/v1beta/{model_name}:generateContent?key={GEMINI_KEY}"
+            req = urllib.request.Request(ep, data=payload, headers={"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=45) as r:
+                    res = json.loads(r.read().decode("utf-8"))
+                    raw = res["candidates"][0]["content"]["parts"][0]["text"].strip()
+                    m = re.search(r"\[.*\]", raw, re.S)
+                    return json.loads(m.group(0)) if m else json.loads(raw)
+            except Exception as e:
+                print(f"Gemini ({model_name}) err:", e)
+                time.sleep(1.5)
     if GROQ_KEY:
         g_payload = json.dumps({
             "model": "llama-3.1-8b-instant",
@@ -210,7 +216,7 @@ def run():
         time.sleep(2.0)
 
     uniq_c = raw_clients[:60]
-    print(f"[UK LONDON] Postari NOI pentru AI: {len(uniq_c)}")
+    print(f"[UK LONDON] Postari NOI (ultimele 24h) pentru AI: {len(uniq_c)}")
     for st in range(0, len(uniq_c), 15):
         chunk = uniq_c[st:st + 15]
         for res in ask_ai_uk(chunk):
