@@ -1,6 +1,4 @@
 import os, re, json, time, random, urllib.request, urllib.parse
-import xml.etree.ElementTree as ET
-from bs4 import BeautifulSoup
 
 SB_HOST = ".".join(["rjendrxurakluchkkyci", "supabase", "co"])
 SB_URL = f"https://{SB_HOST}/rest/v1/rpc/ingest_robot_data"
@@ -11,56 +9,26 @@ GROQ_KEY = os.environ.get("GROQ_API_KEY", "").strip()
 
 G_HOST = ".".join(["generativelanguage", "googleapis", "com"])
 GQ_HOST = ".".join(["api", "groq", "com"])
-GN_HOST = ".".join(["news", "google", "com"])
+RD_HOST = ".".join(["www", "reddit", "com"])
 
-S_FB = ".".join(["facebook", "com"])
-S_RD = ".".join(["reddit", "com"])
-S_GUM = ".".join(["gumtree", "com"])
-S_MN = ".".join(["mumsnet", "com"])
-S_DIY = ".".join(["diynot", "com"])
-S_ND = ".".join(["nextdoor", "co", "uk"])
-
-DIRECT_PAGES_UK = [
-    ("GUMTREE_UK", f"https://www.{S_GUM}/search?search_category=all&search_location=london&q=wanted+plumber"),
-    ("GUMTREE_UK", f"https://www.{S_GUM}/search?search_category=all&search_location=london&q=wanted+blocked+drain"),
-    ("GUMTREE_UK", f"https://www.{S_GUM}/search?search_category=all&search_location=london&q=wanted+builder"),
-    ("GUMTREE_UK", f"https://www.{S_GUM}/search?search_category=all&search_location=london&q=wanted+handyman"),
-    ("GUMTREE_UK", f"https://www.{S_GUM}/search?search_category=all&search_location=london&q=wanted+painter+decorator"),
-    ("GUMTREE_UK", f"https://www.{S_GUM}/search?search_category=all&search_location=london&q=wanted+plasterer+tiler"),
-]
-
-GNEWS_QUERIES_UK = [
-    ("FB_UK", f"site:{S_FB} London looking for plumber OR gas engineer when:3d"),
-    ("FB_UK", f"site:{S_FB} London recommend plumber OR boiler repair when:3d"),
-    ("FB_UK", f"site:{S_FB} London blocked drain OR blocked sink OR blocked toilet when:3d"),
-    ("FB_UK", f"site:{S_FB} London looking for handyman OR builder when:3d"),
-    ("FB_UK", f"site:{S_FB} London looking for painter OR decorator OR plasterer when:3d"),
-    ("FB_UK", f"site:{S_FB} London looking for tiler OR bathroom fitter when:3d"),
-    ("REDDIT_UK", f"site:{S_RD} London plumber OR boiler OR leak when:3d"),
-    ("REDDIT_UK", f"site:{S_RD} London blocked drain OR drainage when:3d"),
-    ("REDDIT_UK", f"site:{S_RD} London handyman OR builder OR decorator OR plasterer when:3d"),
-    ("REDDIT_UK", f"site:{S_RD} DIYUK London plumber OR builder OR tiler when:3d"),
-    ("FORUM_UK", f"site:{S_MN} London recommend plumber OR builder OR handyman when:3d"),
-    ("FORUM_UK", f"site:{S_DIY} London plumber OR blocked drain OR boiler when:3d"),
-    ("NEXTDOOR_UK", f"site:{S_ND} London plumber OR handyman OR blocked drain when:3d"),
+REDDIT_SEARCHES_UK = [
+    ("REDDIT_LONDON", "london", "plumber OR boiler OR leak"),
+    ("REDDIT_LONDON", "london", "blocked drain OR blocked sink OR blocked toilet"),
+    ("REDDIT_LONDON", "london", "handyman OR builder OR decorator OR plasterer"),
+    ("REDDIT_DIYUK", "DIYUK", "London plumber OR boiler OR leak"),
+    ("REDDIT_DIYUK", "DIYUK", "London blocked drain OR drainage"),
+    ("REDDIT_DIYUK", "DIYUK", "London builder OR handyman OR plasterer OR tiler"),
+    ("REDDIT_HOUSING", "HousingUK", "London plumber OR leak OR blocked drain"),
+    ("REDDIT_HOUSING", "HousingUK", "London builder OR handyman OR renovation"),
+    ("REDDIT_ASKUK", "AskUK", "London recommend plumber OR builder OR handyman"),
 ]
 
 BLACKLIST_UK = [
     "hiring", "vacancy", "vacancies", "job alert", "apply now", "salary", "full time", "part time",
     "cscs", "cv ", "recruitment", "apprentice", "subcontractor", "labourer", "multiskilled",
     "caut echipa", "muncitori", "angajam", "permis", "rigips", "zugraveli",
-    "bbc news", "guardian", "telegraph", "daily mail", "evening standard", "metro.co.uk",
-    "football", "premier league", "horoscope", "weather", "free voucher", "giveaway"
+    "bbc news", "guardian", "telegraph", "daily mail", "evening standard", "metro.co.uk"
 ]
-def fetch_text(url, timeout=15):
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36",
-        "Accept-Language": "en-GB,en;q=0.9"
-    }
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read().decode("utf-8", errors="ignore")
-
 def get_seen_urls():
     payload = json.dumps({"p_secret": "COD_ROBOT_2026_SECRET"}).encode("utf-8")
     req = urllib.request.Request(SB_SEEN_URL, data=payload, headers={
@@ -81,34 +49,27 @@ def clean_uk_phone(text):
             return d
     return ""
 
-def scrape_gumtree(src_tag, page_url):
+def search_reddit_uk(src_tag, sub, query):
     out = []
-    html = fetch_text(page_url)
-    soup = BeautifulSoup(html, "html.parser")
-    base_domain = "/".join(page_url.split("/")[:3])
-    for a in soup.find_all("a", href=True):
-        href = a["href"].strip()
-        txt = a.get_text(" ", strip=True)
-        if len(txt) < 20 or len(txt) > 320:
+    enc = urllib.parse.quote(query)
+    url = f"https://{RD_HOST}/r/{sub}/search.json?q={enc}&restrict_sr=1&sort=new&t=week&limit=20"
+    headers = {
+        "User-Agent": "python:cod-london-leads:v1.0 (by /u/cod_platform_uk)",
+        "Accept": "application/json"
+    }
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=20) as r:
+        data = json.loads(r.read().decode("utf-8", errors="ignore"))
+    for child in data.get("data", {}).get("children", []):
+        p = child.get("data", {})
+        permalink = p.get("permalink", "")
+        title = (p.get("title") or "").strip()
+        body = (p.get("selftext") or "").strip()
+        if not permalink or not title:
             continue
-        if href.startswith("/"):
-            href = base_domain + href
-        if not href.startswith("http") or "/p/" not in href:
-            continue
-        parent_txt = a.parent.get_text(" ", strip=True)[:350] if a.parent else txt
-        out.append((src_tag, href, parent_txt if len(parent_txt) > len(txt) else txt))
-    return out[:25]
-
-def search_gnews_uk(q, src_tag):
-    out = []
-    enc = urllib.parse.quote(q)
-    url = f"https://{GN_HOST}/rss/search?q={enc}&hl=en-GB&gl=GB&ceid=GB:en"
-    root = ET.fromstring(fetch_text(url))
-    for item in root.findall(".//item")[:18]:
-        t = (item.findtext("title") or "").strip()
-        link = (item.findtext("link") or "").strip()
-        if t and link:
-            out.append((src_tag, link, t))
+        link = f"https://{RD_HOST}{permalink}"
+        full_txt = f"{title} — {body[:280]}" if body else title
+        out.append((src_tag, link, full_txt))
     return out
 
 _GROQ_MODEL_CACHE = None
@@ -134,13 +95,14 @@ def get_active_groq_model():
         print("Groq models list err:", e)
     _GROQ_MODEL_CACHE = "openai/gpt-oss-20b"
     return _GROQ_MODEL_CACHE
+
 def ask_ai_uk(chunk):
     if not chunk:
         return []
-    lines = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text'][:300]}" for i, x in enumerate(chunk)])
+    lines = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text'][:320]}" for i, x in enumerate(chunk)])
     prompt = (
         "Filter for C.O.D. London UK (domain: Servicii). "
-        "Keep English posts where someone in London UK is asking for a recommendation, quote, or tradesperson in: "
+        "Keep English posts where a resident/homeowner/tenant in London UK needs advice, a quote, or a tradesperson in: "
         "'Plumbing & Heating' (plumber, boiler, leak, radiator, tap, heating), "
         "'Drainage & Jetting' (blocked drain, blocked sink, blocked toilet, drain unblocking, jetting), "
         "'Building & Renovation' (builder, handyman, painter, decorator, plasterer, tiler, carpenter, renovation, refurbishment). "
@@ -237,35 +199,25 @@ def run():
     print(f"[UK] URL-uri deja in baza: {len(seen)}")
     raw_clients = []
 
-    for src_tag, p_url in random.sample(DIRECT_PAGES_UK, min(3, len(DIRECT_PAGES_UK))):
+    for src_tag, sub, q in REDDIT_SEARCHES_UK:
         try:
-            for src, link, txt in scrape_gumtree(src_tag, p_url):
+            for src, link, txt in search_reddit_uk(src_tag, sub, q):
                 clean_u = link.split("?")[0].strip()
                 if not clean_u or clean_u in seen: continue
                 if any(b in txt.lower() for b in BLACKLIST_UK): continue
                 seen.add(clean_u)
                 raw_clients.append({"src": src, "url": clean_u, "text": txt, "phone": clean_uk_phone(txt)})
         except Exception as e:
-            print(f"Gumtree ({src_tag}) err:", e)
-        time.sleep(2.5)
-
-    for src_tag, q in random.sample(GNEWS_QUERIES_UK, min(5, len(GNEWS_QUERIES_UK))):
-        try:
-            for src, link, txt in search_gnews_uk(q, src_tag):
-                clean_u = link.split("?")[0].strip()
-                if not clean_u or clean_u in seen: continue
-                if any(b in txt.lower() for b in BLACKLIST_UK): continue
-                seen.add(clean_u)
-                raw_clients.append({"src": src, "url": clean_u, "text": txt, "phone": clean_uk_phone(txt)})
-        except Exception as e:
-            print(f"GNews UK ({src_tag}) err:", e)
-        time.sleep(4.5)
+            print(f"Reddit ({sub}) err:", e)
+        time.sleep(2.2)
 
     uniq_c = raw_clients[:60]
-    print(f"[UK LONDON] Postari NOI pentru AI: {len(uniq_c)}")
+    print(f"[UK LONDON] Postari NOI Reddit UK pentru AI: {len(uniq_c)}")
     for st in range(0, len(uniq_c), 30):
         chunk = uniq_c[st:st + 30]
-        for res in ask_ai_uk(chunk):
+        matches = ask_ai_uk(chunk)
+        print(f"[UK LONDON] AI matches: {len(matches)}")
+        for res in matches:
             try:
                 i = int(res.get("idx")) if isinstance(res, dict) and res.get("idx") is not None else None
             except Exception:
@@ -275,7 +227,7 @@ def run():
                 if not res.get("phone") and orig["phone"]:
                     res["phone"] = orig["phone"]
                 send_to_supabase_uk(res, orig["url"], orig["src"])
-        time.sleep(14.0)
+        time.sleep(10.0)
 
 if __name__ == "__main__":
     run()
