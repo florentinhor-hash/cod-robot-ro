@@ -19,18 +19,26 @@ S_MN = ".".join(["mumsnet", "com"])
 S_ND = ".".join(["nextdoor", "co", "uk"])
 
 SEARCH_QUERIES_UK = [
-    ("FB_UK", f"site:{S_FB} London looking for a plumber"),
-    ("FB_UK", f"site:{S_FB} London recommend a good plumber"),
-    ("FB_UK", f"site:{S_FB} London blocked drain OR blocked sink OR blocked toilet"),
-    ("FB_UK", f"site:{S_FB} London looking for a builder"),
-    ("FB_UK", f"site:{S_FB} London looking for a handyman"),
-    ("FB_UK", f"site:{S_FB} London looking for painter decorator"),
-    ("FB_UK", f"site:{S_FB} London looking for plasterer OR tiler"),
-    ("FB_UK", f"site:{S_FB} London boiler repair OR emergency plumber"),
-    ("NEXTDOOR_UK", f"site:{S_ND} London plumber OR handyman OR builder"),
-    ("NEXTDOOR_UK", f"site:{S_ND} London blocked drain OR decorator"),
-    ("FORUM_UK", f"site:{S_MN} London recommend plumber OR builder OR handyman"),
-    ("REDDIT_UK", f"site:{S_RD}/r/london plumber OR handyman OR builder"),
+    ("FB_UK", f'site:{S_FB} London "looking for a plumber" OR "need a plumber" OR "anyone know a good plumber"'),
+    ("FB_UK", f'site:{S_FB} London "recommend a plumber" OR "reliable plumber" OR "gas safe"'),
+    ("FB_UK", f'site:{S_FB} London "boiler" OR "no hot water" OR "water leak" OR "leaking pipe"'),
+    ("FB_UK", f'site:{S_FB} London "blocked drain" OR "blocked sink" OR "blocked toilet" OR "drain unblocking"'),
+    ("FB_UK", f'site:{S_FB} London "overflowing drain" OR "blocked shower" OR "drainage" help OR recommend'),
+    ("FB_UK", f'site:{S_FB} London "looking for a builder" OR "recommend a builder" OR "reliable builder"'),
+    ("FB_UK", f'site:{S_FB} London "looking for a handyman" OR "need a handyman" OR "odd jobs"'),
+    ("FB_UK", f'site:{S_FB} London "painter and decorator" OR "looking for a decorator" OR "painting and decorating"'),
+    ("FB_UK", f'site:{S_FB} London "looking for a plasterer" OR "looking for a tiler" OR "plastering"'),
+    ("FB_UK", f'site:{S_FB} London "bathroom renovation" OR "bathroom fitter" OR "kitchen fitter"'),
+    ("FB_UK", f'site:{S_FB} "East London" OR "North London" OR "South London" OR "West London" plumber OR builder OR handyman'),
+    ("FB_UK", f'site:{S_FB} "Croydon" OR "Ilford" OR "Romford" OR "Stratford" OR "Wembley" plumber OR handyman OR blocked drain'),
+    ("NEXTDOOR_UK", f'site:{S_ND} London "plumber" OR "boiler" OR "leak" recommend'),
+    ("NEXTDOOR_UK", f'site:{S_ND} London "blocked drain" OR "blocked sink" OR "blocked toilet"'),
+    ("NEXTDOOR_UK", f'site:{S_ND} London "handyman" OR "builder" OR "decorator" OR "plasterer"'),
+    ("FORUM_UK", f'site:{S_MN} London "recommend" plumber OR builder OR handyman OR decorator'),
+    ("REDDIT_UK", f'site:{S_RD}/r/london plumber OR boiler OR leak OR blocked drain'),
+    ("REDDIT_UK", f'site:{S_RD}/r/london builder OR handyman OR decorator OR plasterer OR tiler'),
+    ("REDDIT_UK", f'site:{S_RD}/r/DIYUK London plumber OR builder OR drain OR damp'),
+    ("REDDIT_UK", f'site:{S_RD}/r/HousingUK London plumber OR leak OR blocked drain OR damp'),
 ]
 
 BLACKLIST_UK = [
@@ -73,7 +81,7 @@ def search_gnews_uk(q, src_tag):
     enc = urllib.parse.quote(q)
     url = f"https://{GN_HOST}/rss/search?q={enc}&hl=en-GB&gl=GB&ceid=GB:en"
     root = ET.fromstring(fetch_text(url))
-    for item in root.findall(".//item")[:20]:
+    for item in root.findall(".//item")[:25]:
         t = (item.findtext("title") or "").strip()
         link = (item.findtext("link") or "").strip()
         if t and link:
@@ -85,7 +93,7 @@ def search_bing_uk(q, src_tag):
     enc = urllib.parse.quote(q)
     url = f"https://{BN_HOST}/news/search?q={enc}&format=rss&mkt=en-GB"
     root = ET.fromstring(fetch_text(url))
-    for item in root.findall(".//item")[:20]:
+    for item in root.findall(".//item")[:25]:
         t = (item.findtext("title") or "").strip()
         desc = (item.findtext("description") or "").strip()
         link = (item.findtext("link") or "").strip()
@@ -212,7 +220,9 @@ def run():
     print(f"[UK] URL-uri deja in baza: {len(seen)}")
     raw_clients = []
 
-    for src_tag, q in random.sample(SEARCH_QUERIES_UK, min(6, len(SEARCH_QUERIES_UK))):
+    queries = list(SEARCH_QUERIES_UK)
+    random.shuffle(queries)
+    for src_tag, q in queries:
         for fn_name, fn in [("GNews", search_gnews_uk), ("Bing", search_bing_uk)]:
             try:
                 for src, link, txt in fn(q, src_tag):
@@ -223,12 +233,9 @@ def run():
                     raw_clients.append({"src": src, "url": clean_u, "text": txt, "phone": clean_uk_phone(txt)})
             except Exception as e:
                 print(f"{fn_name} ({src_tag}) err:", e)
-            time.sleep(3.5)
+            time.sleep(3.8)
 
-    for sample in raw_clients[:3]:
-        print("Sample title:", sample["text"][:140])
-
-    uniq_c = raw_clients[:48]
+    uniq_c = raw_clients[:120]
     print(f"[UK LONDON] Postari NOI pentru AI: {len(uniq_c)}")
     for st in range(0, len(uniq_c), 12):
         chunk = uniq_c[st:st + 12]
@@ -244,7 +251,7 @@ def run():
                 if not res.get("phone") and orig["phone"]:
                     res["phone"] = orig["phone"]
                 send_to_supabase_uk(res, orig["url"], orig["src"])
-        time.sleep(4.0)
+        time.sleep(2.5)
 
 if __name__ == "__main__":
     run()
