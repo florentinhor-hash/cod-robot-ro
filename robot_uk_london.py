@@ -128,7 +128,7 @@ def get_active_groq_model():
 def ask_ai_uk(chunk):
     if not chunk:
         return []
-    lines = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text'][:300]}" for i, x in enumerate(chunk)])
+    lines = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text'][:280]}" for i, x in enumerate(chunk)])
     prompt = (
         "Filter for C.O.D. London UK (domain: Servicii). "
         "Keep English posts where someone in London UK is asking for a recommendation, quote, or tradesperson in: "
@@ -136,7 +136,7 @@ def ask_ai_uk(chunk):
         "'Drainage & Jetting' (blocked drain, blocked sink, blocked toilet, drain unblocking, jetting), "
         "'Building & Renovation' (builder, handyman, painter, decorator, plasterer, tiler, carpenter, renovation, refurbishment). "
         "Reject Romanian posts, company ads offering services, job vacancies/hiring workers, and news.\n"
-        'Return a JSON object with key "leads": {"leads":[{"idx":0,"domain":"Servicii","cat":"Plumbing & Heating|Drainage & Jetting|Building & Renovation","city":"London","name":"Client","phone":"07xxxxxxxxx","desc":"UK English summary max 160 chars","budget":0}]}\n\n'
+        'Return ONLY a JSON array: [{"idx":0,"domain":"Servicii","cat":"Plumbing & Heating|Drainage & Jetting|Building & Renovation","city":"London","name":"Client","phone":"07xxxxxxxxx","desc":"UK English summary max 160 chars","budget":0}]\n\n'
         + lines
     )
     if GROQ_KEY:
@@ -145,7 +145,6 @@ def ask_ai_uk(chunk):
             g_payload = json.dumps({
                 "model": g_model,
                 "messages": [{"role": "user", "content": prompt}],
-                "response_format": {"type": "json_object"},
                 "temperature": 0.1
             }).encode("utf-8")
             g_req = urllib.request.Request(f"https://{GQ_HOST}/openai/v1/chat/completions", data=g_payload, headers={
@@ -156,9 +155,16 @@ def ask_ai_uk(chunk):
                 with urllib.request.urlopen(g_req, timeout=45) as r:
                     res = json.loads(r.read().decode("utf-8"))
                     raw = res["choices"][0]["message"]["content"].strip()
-                    obj = json.loads(raw)
-                    if isinstance(obj, dict) and isinstance(obj.get("leads"), list):
-                        return obj["leads"]
+                    raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.S).strip()
+                    for cand in re.findall(r"\[[\s\S]*?\]", raw):
+                        try:
+                            arr = json.loads(cand)
+                            if isinstance(arr, list):
+                                return arr
+                        except Exception:
+                            pass
+                    arr = json.loads(raw)
+                    return arr if isinstance(arr, list) else []
             except urllib.error.HTTPError as e:
                 print(f"Groq ({g_model}) HTTP {e.code}:", e.read().decode("utf-8", errors="ignore"))
             except Exception as e:
@@ -175,10 +181,8 @@ def ask_ai_uk(chunk):
             with urllib.request.urlopen(req, timeout=60) as r:
                 res = json.loads(r.read().decode("utf-8"))
                 raw = res["candidates"][0]["content"]["parts"][0]["text"].strip()
-                obj = json.loads(raw)
-                if isinstance(obj, dict) and isinstance(obj.get("leads"), list):
-                    return obj["leads"]
-                return obj if isinstance(obj, list) else []
+                arr = json.loads(raw)
+                return arr if isinstance(arr, list) else []
         except Exception as e:
             print("Gemini err:", e)
     return []
@@ -251,7 +255,8 @@ def run():
                 if not res.get("phone") and orig["phone"]:
                     res["phone"] = orig["phone"]
                 send_to_supabase_uk(res, orig["url"], orig["src"])
-        time.sleep(2.5)
+                time.sleep(1.2)
+        time.sleep(15.0)
 
 if __name__ == "__main__":
     run()
