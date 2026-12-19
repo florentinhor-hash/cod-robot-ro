@@ -16,23 +16,21 @@ BN_HOST = ".".join(["www", "bing", "com"])
 S_FB = ".".join(["facebook", "com"])
 S_RD = ".".join(["reddit", "com"])
 S_MN = ".".join(["mumsnet", "com"])
-S_DIY = ".".join(["diynot", "com"])
 S_ND = ".".join(["nextdoor", "co", "uk"])
 
 SEARCH_QUERIES_UK = [
-    ("FB_UK", f"site:{S_FB} London looking for plumber"),
-    ("FB_UK", f"site:{S_FB} London recommend plumber"),
-    ("FB_UK", f"site:{S_FB} London blocked drain"),
-    ("FB_UK", f"site:{S_FB} London looking for builder"),
-    ("FB_UK", f"site:{S_FB} London looking for handyman"),
+    ("FB_UK", f"site:{S_FB} London looking for a plumber"),
+    ("FB_UK", f"site:{S_FB} London recommend a good plumber"),
+    ("FB_UK", f"site:{S_FB} London blocked drain OR blocked sink OR blocked toilet"),
+    ("FB_UK", f"site:{S_FB} London looking for a builder"),
+    ("FB_UK", f"site:{S_FB} London looking for a handyman"),
     ("FB_UK", f"site:{S_FB} London looking for painter decorator"),
     ("FB_UK", f"site:{S_FB} London looking for plasterer OR tiler"),
-    ("REDDIT_UK", f"site:{S_RD} London recommend plumber OR boiler"),
-    ("REDDIT_UK", f"site:{S_RD} London blocked drain"),
-    ("REDDIT_UK", f"site:{S_RD} London recommend builder OR handyman"),
-    ("FORUM_UK", f"site:{S_MN} London plumber OR builder OR handyman"),
-    ("FORUM_UK", f"site:{S_DIY} London plumber OR blocked drain"),
-    ("NEXTDOOR_UK", f"site:{S_ND} London plumber OR handyman"),
+    ("FB_UK", f"site:{S_FB} London boiler repair OR emergency plumber"),
+    ("NEXTDOOR_UK", f"site:{S_ND} London plumber OR handyman OR builder"),
+    ("NEXTDOOR_UK", f"site:{S_ND} London blocked drain OR decorator"),
+    ("FORUM_UK", f"site:{S_MN} London recommend plumber OR builder OR handyman"),
+    ("REDDIT_UK", f"site:{S_RD}/r/london plumber OR handyman OR builder"),
 ]
 
 BLACKLIST_UK = [
@@ -96,6 +94,29 @@ def search_bing_uk(q, src_tag):
             out.append((src_tag, link, full))
     return out
 
+_GROQ_MODEL_CACHE = None
+def get_active_groq_model():
+    global _GROQ_MODEL_CACHE
+    if _GROQ_MODEL_CACHE:
+        return _GROQ_MODEL_CACHE
+    req = urllib.request.Request(f"https://{GQ_HOST}/openai/v1/models", headers={
+        "Authorization": "Bearer " + GROQ_KEY, "User-Agent": "Mozilla/5.0"
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            models = [m.get("id", "") for m in json.loads(r.read().decode("utf-8")).get("data", [])]
+            for pref in ["openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b"]:
+                if pref in models:
+                    _GROQ_MODEL_CACHE = pref
+                    return pref
+            for m in models:
+                if m and "whisper" not in m and "guard" not in m and "tts" not in m:
+                    _GROQ_MODEL_CACHE = m
+                    return m
+    except Exception as e:
+        print("Groq models err:", e)
+    return ""
+
 def ask_ai_uk(chunk):
     if not chunk:
         return []
@@ -107,36 +128,33 @@ def ask_ai_uk(chunk):
         "'Drainage & Jetting' (blocked drain, blocked sink, blocked toilet, drain unblocking, jetting), "
         "'Building & Renovation' (builder, handyman, painter, decorator, plasterer, tiler, carpenter, renovation, refurbishment). "
         "Reject Romanian posts, company ads offering services, job vacancies/hiring workers, and news.\n"
-        'Return ONLY a JSON array: [{"idx":0,"domain":"Servicii","cat":"Plumbing & Heating|Drainage & Jetting|Building & Renovation","city":"London","name":"Client","phone":"07xxxxxxxxx","desc":"UK English summary max 160 chars","budget":0}]\n\n'
+        'Return a JSON object with key "leads": {"leads":[{"idx":0,"domain":"Servicii","cat":"Plumbing & Heating|Drainage & Jetting|Building & Renovation","city":"London","name":"Client","phone":"07xxxxxxxxx","desc":"UK English summary max 160 chars","budget":0}]}\n\n'
         + lines
     )
     if GROQ_KEY:
-        g_payload = json.dumps({
-            "model": "llama-3.3-70b-versatile",
-            "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0.1
-        }).encode("utf-8")
-        g_req = urllib.request.Request(f"https://{GQ_HOST}/openai/v1/chat/completions", data=g_payload, headers={
-            "Content-Type": "application/json", "Authorization": "Bearer " + GROQ_KEY,
-            "User-Agent": "Mozilla/5.0"
-        })
-        try:
-            with urllib.request.urlopen(g_req, timeout=45) as r:
-                res = json.loads(r.read().decode("utf-8"))
-                raw = res["choices"][0]["message"]["content"].strip()
-                for cand in re.findall(r"\[[\s\S]*?\]", raw):
-                    try:
-                        arr = json.loads(cand)
-                        if isinstance(arr, list):
-                            return arr
-                    except Exception:
-                        pass
-                arr = json.loads(raw)
-                return arr if isinstance(arr, list) else []
-        except urllib.error.HTTPError as e:
-            print(f"Groq HTTP {e.code}:", e.read().decode("utf-8", errors="ignore"))
-        except Exception as e:
-            print("Groq err:", e)
+        g_model = get_active_groq_model()
+        if g_model:
+            g_payload = json.dumps({
+                "model": g_model,
+                "messages": [{"role": "user", "content": prompt}],
+                "response_format": {"type": "json_object"},
+                "temperature": 0.1
+            }).encode("utf-8")
+            g_req = urllib.request.Request(f"https://{GQ_HOST}/openai/v1/chat/completions", data=g_payload, headers={
+                "Content-Type": "application/json", "Authorization": "Bearer " + GROQ_KEY,
+                "User-Agent": "Mozilla/5.0"
+            })
+            try:
+                with urllib.request.urlopen(g_req, timeout=45) as r:
+                    res = json.loads(r.read().decode("utf-8"))
+                    raw = res["choices"][0]["message"]["content"].strip()
+                    obj = json.loads(raw)
+                    if isinstance(obj, dict) and isinstance(obj.get("leads"), list):
+                        return obj["leads"]
+            except urllib.error.HTTPError as e:
+                print(f"Groq ({g_model}) HTTP {e.code}:", e.read().decode("utf-8", errors="ignore"))
+            except Exception as e:
+                print(f"Groq ({g_model}) err:", e)
 
     if GEMINI_KEY:
         payload = json.dumps({
@@ -149,8 +167,10 @@ def ask_ai_uk(chunk):
             with urllib.request.urlopen(req, timeout=60) as r:
                 res = json.loads(r.read().decode("utf-8"))
                 raw = res["candidates"][0]["content"]["parts"][0]["text"].strip()
-                arr = json.loads(raw)
-                return arr if isinstance(arr, list) else []
+                obj = json.loads(raw)
+                if isinstance(obj, dict) and isinstance(obj.get("leads"), list):
+                    return obj["leads"]
+                return obj if isinstance(obj, list) else []
         except Exception as e:
             print("Gemini err:", e)
     return []
