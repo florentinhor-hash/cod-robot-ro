@@ -115,7 +115,7 @@ def ask_ai_uk(chunk):
     if not chunk:
         return []
     lines = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text'][:300]}" for i, x in enumerate(chunk)])
-        prompt = (
+    prompt = (
         "Filter for C.O.D. London UK (domain: Servicii). "
         "Keep English posts where someone in London UK is asking for a recommendation, quote, or tradesperson in: "
         "'Plumbing & Heating' (plumber, boiler, leak, radiator, tap, heating), "
