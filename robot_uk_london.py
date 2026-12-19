@@ -115,14 +115,14 @@ def ask_ai_uk(chunk):
     if not chunk:
         return []
     lines = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text'][:300]}" for i, x in enumerate(chunk)])
-    prompt = (
-        "Strict filter for C.O.D. London UK (domain: Servicii). "
-        "Keep ONLY English-language posts where a PRIVATE HOMEOWNER / TENANT / CLIENT in London UK is looking to hire a tradesperson in one of these 3 categories ONLY: "
-        "'Plumbing & Heating' (plumber, boiler, leak, radiator, tap), "
-        "'Drainage & Jetting' (blocked drain, blocked sink/toilet, drain unblocking, sewer), "
-        "'Building & Renovation' (builder, handyman, painter, decorator, plasterer, tiler, bathroom/kitchen refurbishment). "
-        "REJECT all Romanian posts, company advertisements, contractors recruiting workers/teams, job vacancies, news articles, and posts outside London.\n"
-        'Return ONLY a valid JSON array: [{"idx":0,"domain":"Servicii","cat":"Plumbing & Heating|Drainage & Jetting|Building & Renovation","city":"London","name":"Client","phone":"07xxxxxxxxx","desc":"Clear UK English summary max 160 chars","budget":0}]\n\n'
+        prompt = (
+        "Filter for C.O.D. London UK (domain: Servicii). "
+        "Keep English posts where someone in London UK is asking for a recommendation, quote, or tradesperson in: "
+        "'Plumbing & Heating' (plumber, boiler, leak, radiator, tap, heating), "
+        "'Drainage & Jetting' (blocked drain, blocked sink, blocked toilet, drain unblocking, jetting), "
+        "'Building & Renovation' (builder, handyman, painter, decorator, plasterer, tiler, carpenter, renovation, refurbishment). "
+        "Reject Romanian posts, company ads offering services, job vacancies/hiring workers, and news.\n"
+        'Return ONLY a JSON array: [{"idx":0,"domain":"Servicii","cat":"Plumbing & Heating|Drainage & Jetting|Building & Renovation","city":"London","name":"Client","phone":"07xxxxxxxxx","desc":"UK English summary max 160 chars","budget":0}]\n\n'
         + lines
     )
     if GROQ_KEY:
