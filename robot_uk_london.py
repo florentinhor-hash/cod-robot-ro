@@ -114,7 +114,7 @@ def search_gnews_uk(q, src_tag):
 def ask_ai_uk(chunk):
     if not chunk:
         return []
-    lines = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text'][:320]}" for i, x in enumerate(chunk)])
+    lines = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text'][:300]}" for i, x in enumerate(chunk)])
     prompt = (
         "Strict filter for C.O.D. London UK (domain: Servicii). "
         "Keep ONLY English-language posts where a PRIVATE HOMEOWNER / TENANT / CLIENT in London UK is looking to hire a tradesperson in one of these 3 categories ONLY: "
@@ -126,38 +126,38 @@ def ask_ai_uk(chunk):
         + lines
     )
     if GROQ_KEY:
-        for g_model in ["llama-3.1-8b-instant", "openai/gpt-oss-20b"]:
-            g_payload = json.dumps({
-                "model": g_model,
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.1
-            }).encode("utf-8")
-            g_req = urllib.request.Request(f"https://{GQ_HOST}/openai/v1/chat/completions", data=g_payload, headers={
-                "Content-Type": "application/json", "Authorization": "Bearer " + GROQ_KEY
-            })
-            try:
-                with urllib.request.urlopen(g_req, timeout=45) as r:
-                    res = json.loads(r.read().decode("utf-8"))
-                    raw = res["choices"][0]["message"]["content"].strip()
-                    m = re.search(r"\[.*\]", raw, re.S)
-                    return json.loads(m.group(0)) if m else []
-            except Exception as e:
-                print(f"Groq ({g_model}) err:", e)
-                time.sleep(1.5)
+        g_payload = json.dumps({
+            "model": "llama-3.1-8b-instant",
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.1
+        }).encode("utf-8")
+        g_req = urllib.request.Request(f"https://{GQ_HOST}/openai/v1/chat/completions", data=g_payload, headers={
+            "Content-Type": "application/json", "Authorization": "Bearer " + GROQ_KEY,
+            "User-Agent": "Mozilla/5.0"
+        })
+        try:
+            with urllib.request.urlopen(g_req, timeout=45) as r:
+                res = json.loads(r.read().decode("utf-8"))
+                raw = res["choices"][0]["message"]["content"].strip()
+                m = re.search(r"\[.*\]", raw, re.S)
+                return json.loads(m.group(0)) if m else []
+        except Exception as e:
+            print("Groq err:", e)
+
     if GEMINI_KEY:
         payload = json.dumps({
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1}
         }).encode("utf-8")
-        ep = f"https://{G_HOST}/v1beta/models/gemini-flash-latest:generateContent?key={GEMINI_KEY}"
+        ep = f"https://{G_HOST}/v1beta/models/gemini-flash-lite-latest:generateContent?key={GEMINI_KEY}"
         req = urllib.request.Request(ep, data=payload, headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=75) as r:
+            with urllib.request.urlopen(req, timeout=60) as r:
                 res = json.loads(r.read().decode("utf-8"))
                 raw = res["candidates"][0]["content"]["parts"][0]["text"].strip()
                 return json.loads(raw)
         except Exception as e:
-            print("Gemini fallback err:", e)
+            print("Gemini err:", e)
     return []
 
 def send_to_supabase_uk(item, link, src):
@@ -183,6 +183,8 @@ def send_to_supabase_uk(item, link, src):
     try:
         with urllib.request.urlopen(req, timeout=15) as r:
             print(f"[UK LONDON | {src}] Saved:", r.read().decode())
+    except urllib.error.HTTPError as e:
+        print(f"SB HTTP {e.code}:", e.read().decode("utf-8", errors="ignore"))
     except Exception as e:
         print("SB err:", e)
 
@@ -217,8 +219,8 @@ def run():
 
     uniq_c = raw_clients[:60]
     print(f"[UK LONDON] Postari NOI pentru AI: {len(uniq_c)}")
-    for st in range(0, len(uniq_c), 15):
-        chunk = uniq_c[st:st + 15]
+    for st in range(0, len(uniq_c), 30):
+        chunk = uniq_c[st:st + 30]
         for res in ask_ai_uk(chunk):
             i = res.get("idx")
             if i is not None and i < len(chunk):
@@ -226,7 +228,7 @@ def run():
                 if not res.get("phone") and orig["phone"]:
                     res["phone"] = orig["phone"]
                 send_to_supabase_uk(res, orig["url"], orig["src"])
-        time.sleep(2.0)
+        time.sleep(14.0)
 
 if __name__ == "__main__":
     run()
