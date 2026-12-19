@@ -1,5 +1,7 @@
 import os, re, json, time, random, urllib.request, urllib.parse
 import xml.etree.ElementTree as ET
+from datetime import datetime, timezone, timedelta
+from email.utils import parsedate_to_datetime
 
 SB_HOST = ".".join(["rjendrxurakluchkkyci", "supabase", "co"])
 SB_URL = f"https://{SB_HOST}/rest/v1/rpc/ingest_robot_data"
@@ -76,14 +78,30 @@ def clean_uk_phone(text):
             return d
     return ""
 
+def is_recent_post(pub_str, text="", url="", max_days=7):
+    if re.search(r"\b(200\d|201\d|2020|2021|2022|2023|2024|2025)\b", f"{text} {url}"):
+        return False
+    if not pub_str:
+        return True
+    try:
+        dt = parsedate_to_datetime(pub_str)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - dt) <= timedelta(days=max_days)
+    except Exception:
+        return True
+
 def search_gnews_uk(q, src_tag):
     out = []
     enc = urllib.parse.quote(q)
     url = f"https://{GN_HOST}/rss/search?q={enc}&hl=en-GB&gl=GB&ceid=GB:en"
     root = ET.fromstring(fetch_text(url))
     for item in root.findall(".//item")[:25]:
+        pub = (item.findtext("pubDate") or "").strip()
         t = (item.findtext("title") or "").strip()
         link = (item.findtext("link") or "").strip()
+        if not is_recent_post(pub, t, link, max_days=7):
+            continue
         if t and link:
             out.append((src_tag, link, t))
     return out
@@ -94,10 +112,13 @@ def search_bing_uk(q, src_tag):
     url = f"https://{BN_HOST}/news/search?q={enc}&format=rss&mkt=en-GB"
     root = ET.fromstring(fetch_text(url))
     for item in root.findall(".//item")[:25]:
+        pub = (item.findtext("pubDate") or "").strip()
         t = (item.findtext("title") or "").strip()
         desc = (item.findtext("description") or "").strip()
         link = (item.findtext("link") or "").strip()
         full = f"{t} — {desc[:180]}" if desc else t
+        if not is_recent_post(pub, full, link, max_days=7):
+            continue
         if t and link:
             out.append((src_tag, link, full))
     return out
@@ -124,18 +145,17 @@ def get_active_groq_model():
     except Exception as e:
         print("Groq models err:", e)
     return ""
-
 def ask_ai_uk(chunk):
     if not chunk:
         return []
     lines = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text'][:280]}" for i, x in enumerate(chunk)])
     prompt = (
         "Filter for C.O.D. London UK (domain: Servicii). "
-        "Keep English posts where someone in London UK is asking for a recommendation, quote, or tradesperson in: "
+        "Keep ONLY recent (2026) English posts where someone in London UK is asking for a recommendation, quote, or tradesperson in: "
         "'Plumbing & Heating' (plumber, boiler, leak, radiator, tap, heating), "
         "'Drainage & Jetting' (blocked drain, blocked sink, blocked toilet, drain unblocking, jetting), "
         "'Building & Renovation' (builder, handyman, painter, decorator, plasterer, tiler, carpenter, renovation, refurbishment). "
-        "Reject Romanian posts, company ads offering services, job vacancies/hiring workers, and news.\n"
+        "Reject old posts before 2026, Romanian posts, company ads offering services, job vacancies/hiring workers, and news.\n"
         'Return ONLY a JSON array: [{"idx":0,"domain":"Servicii","cat":"Plumbing & Heating|Drainage & Jetting|Building & Renovation","city":"London","name":"Client","phone":"07xxxxxxxxx","desc":"UK English summary max 160 chars","budget":0}]\n\n'
         + lines
     )
@@ -240,7 +260,7 @@ def run():
             time.sleep(3.8)
 
     uniq_c = raw_clients[:120]
-    print(f"[UK LONDON] Postari NOI pentru AI: {len(uniq_c)}")
+    print(f"[UK LONDON] Postari NOI (ultimele 7 zile) pentru AI: {len(uniq_c)}")
     for st in range(0, len(uniq_c), 12):
         chunk = uniq_c[st:st + 12]
         matches = ask_ai_uk(chunk)
