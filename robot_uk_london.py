@@ -1,4 +1,5 @@
 import os, re, json, time, random, urllib.request, urllib.parse
+import xml.etree.ElementTree as ET
 
 SB_HOST = ".".join(["rjendrxurakluchkkyci", "supabase", "co"])
 SB_URL = f"https://{SB_HOST}/rest/v1/rpc/ingest_robot_data"
@@ -9,18 +10,29 @@ GROQ_KEY = os.environ.get("GROQ_API_KEY", "").strip()
 
 G_HOST = ".".join(["generativelanguage", "googleapis", "com"])
 GQ_HOST = ".".join(["api", "groq", "com"])
-RD_HOST = ".".join(["www", "reddit", "com"])
+GN_HOST = ".".join(["news", "google", "com"])
+BN_HOST = ".".join(["www", "bing", "com"])
 
-REDDIT_SEARCHES_UK = [
-    ("REDDIT_LONDON", "london", "plumber OR boiler OR leak"),
-    ("REDDIT_LONDON", "london", "blocked drain OR blocked sink OR blocked toilet"),
-    ("REDDIT_LONDON", "london", "handyman OR builder OR decorator OR plasterer"),
-    ("REDDIT_DIYUK", "DIYUK", "London plumber OR boiler OR leak"),
-    ("REDDIT_DIYUK", "DIYUK", "London blocked drain OR drainage"),
-    ("REDDIT_DIYUK", "DIYUK", "London builder OR handyman OR plasterer OR tiler"),
-    ("REDDIT_HOUSING", "HousingUK", "London plumber OR leak OR blocked drain"),
-    ("REDDIT_HOUSING", "HousingUK", "London builder OR handyman OR renovation"),
-    ("REDDIT_ASKUK", "AskUK", "London recommend plumber OR builder OR handyman"),
+S_FB = ".".join(["facebook", "com"])
+S_RD = ".".join(["reddit", "com"])
+S_MN = ".".join(["mumsnet", "com"])
+S_DIY = ".".join(["diynot", "com"])
+S_ND = ".".join(["nextdoor", "co", "uk"])
+
+SEARCH_QUERIES_UK = [
+    ("FB_UK", f"site:{S_FB} London looking for plumber"),
+    ("FB_UK", f"site:{S_FB} London recommend plumber"),
+    ("FB_UK", f"site:{S_FB} London blocked drain"),
+    ("FB_UK", f"site:{S_FB} London looking for builder"),
+    ("FB_UK", f"site:{S_FB} London looking for handyman"),
+    ("FB_UK", f"site:{S_FB} London looking for painter decorator"),
+    ("FB_UK", f"site:{S_FB} London looking for plasterer OR tiler"),
+    ("REDDIT_UK", f"site:{S_RD} London recommend plumber OR boiler"),
+    ("REDDIT_UK", f"site:{S_RD} London blocked drain"),
+    ("REDDIT_UK", f"site:{S_RD} London recommend builder OR handyman"),
+    ("FORUM_UK", f"site:{S_MN} London plumber OR builder OR handyman"),
+    ("FORUM_UK", f"site:{S_DIY} London plumber OR blocked drain"),
+    ("NEXTDOOR_UK", f"site:{S_ND} London plumber OR handyman"),
 ]
 
 BLACKLIST_UK = [
@@ -29,6 +41,15 @@ BLACKLIST_UK = [
     "caut echipa", "muncitori", "angajam", "permis", "rigips", "zugraveli",
     "bbc news", "guardian", "telegraph", "daily mail", "evening standard", "metro.co.uk"
 ]
+def fetch_text(url, timeout=15):
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36",
+        "Accept-Language": "en-GB,en;q=0.9"
+    }
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode("utf-8", errors="ignore")
+
 def get_seen_urls():
     payload = json.dumps({"p_secret": "COD_ROBOT_2026_SECRET"}).encode("utf-8")
     req = urllib.request.Request(SB_SEEN_URL, data=payload, headers={
@@ -49,60 +70,39 @@ def clean_uk_phone(text):
             return d
     return ""
 
-def search_reddit_uk(src_tag, sub, query):
+def search_gnews_uk(q, src_tag):
     out = []
-    enc = urllib.parse.quote(query)
-    url = f"https://{RD_HOST}/r/{sub}/search.json?q={enc}&restrict_sr=1&sort=new&t=week&limit=20"
-    headers = {
-        "User-Agent": "python:cod-london-leads:v1.0 (by /u/cod_platform_uk)",
-        "Accept": "application/json"
-    }
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=20) as r:
-        data = json.loads(r.read().decode("utf-8", errors="ignore"))
-    for child in data.get("data", {}).get("children", []):
-        p = child.get("data", {})
-        permalink = p.get("permalink", "")
-        title = (p.get("title") or "").strip()
-        body = (p.get("selftext") or "").strip()
-        if not permalink or not title:
-            continue
-        link = f"https://{RD_HOST}{permalink}"
-        full_txt = f"{title} — {body[:280]}" if body else title
-        out.append((src_tag, link, full_txt))
+    enc = urllib.parse.quote(q)
+    url = f"https://{GN_HOST}/rss/search?q={enc}&hl=en-GB&gl=GB&ceid=GB:en"
+    root = ET.fromstring(fetch_text(url))
+    for item in root.findall(".//item")[:20]:
+        t = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        if t and link:
+            out.append((src_tag, link, t))
     return out
 
-_GROQ_MODEL_CACHE = None
-def get_active_groq_model():
-    global _GROQ_MODEL_CACHE
-    if _GROQ_MODEL_CACHE:
-        return _GROQ_MODEL_CACHE
-    req = urllib.request.Request(f"https://{GQ_HOST}/openai/v1/models", headers={
-        "Authorization": "Bearer " + GROQ_KEY, "User-Agent": "Mozilla/5.0"
-    })
-    try:
-        with urllib.request.urlopen(req, timeout=15) as r:
-            models = [m.get("id", "") for m in json.loads(r.read().decode("utf-8")).get("data", [])]
-            for pref in ["openai/gpt-oss-20b", "llama-3.3-70b-versatile", "qwen/qwen3.8-27b", "openai/gpt-oss-120b"]:
-                if pref in models:
-                    _GROQ_MODEL_CACHE = pref
-                    return pref
-            for m in models:
-                if m and "whisper" not in m and "guard" not in m and "tts" not in m:
-                    _GROQ_MODEL_CACHE = m
-                    return m
-    except Exception as e:
-        print("Groq models list err:", e)
-    _GROQ_MODEL_CACHE = "openai/gpt-oss-20b"
-    return _GROQ_MODEL_CACHE
+def search_bing_uk(q, src_tag):
+    out = []
+    enc = urllib.parse.quote(q)
+    url = f"https://{BN_HOST}/news/search?q={enc}&format=rss&mkt=en-GB"
+    root = ET.fromstring(fetch_text(url))
+    for item in root.findall(".//item")[:20]:
+        t = (item.findtext("title") or "").strip()
+        desc = (item.findtext("description") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        full = f"{t} — {desc[:180]}" if desc else t
+        if t and link:
+            out.append((src_tag, link, full))
+    return out
 
 def ask_ai_uk(chunk):
     if not chunk:
         return []
-    lines = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text'][:320]}" for i, x in enumerate(chunk)])
+    lines = "\n".join([f"[{i}] ({x['src']} | tel:{x['phone']}) {x['text'][:300]}" for i, x in enumerate(chunk)])
     prompt = (
         "Filter for C.O.D. London UK (domain: Servicii). "
-        "Keep English posts where a resident/homeowner/tenant in London UK needs advice, a quote, or a tradesperson in: "
+        "Keep English posts where someone in London UK is asking for a recommendation, quote, or tradesperson in: "
         "'Plumbing & Heating' (plumber, boiler, leak, radiator, tap, heating), "
         "'Drainage & Jetting' (blocked drain, blocked sink, blocked toilet, drain unblocking, jetting), "
         "'Building & Renovation' (builder, handyman, painter, decorator, plasterer, tiler, carpenter, renovation, refurbishment). "
@@ -111,9 +111,8 @@ def ask_ai_uk(chunk):
         + lines
     )
     if GROQ_KEY:
-        g_model = get_active_groq_model()
         g_payload = json.dumps({
-            "model": g_model,
+            "model": "llama-3.3-70b-versatile",
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0.1
         }).encode("utf-8")
@@ -125,7 +124,6 @@ def ask_ai_uk(chunk):
             with urllib.request.urlopen(g_req, timeout=45) as r:
                 res = json.loads(r.read().decode("utf-8"))
                 raw = res["choices"][0]["message"]["content"].strip()
-                raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.S).strip()
                 for cand in re.findall(r"\[[\s\S]*?\]", raw):
                     try:
                         arr = json.loads(cand)
@@ -134,16 +132,11 @@ def ask_ai_uk(chunk):
                     except Exception:
                         pass
                 arr = json.loads(raw)
-                if isinstance(arr, list):
-                    return arr
-                if isinstance(arr, dict):
-                    for v in arr.values():
-                        if isinstance(v, list):
-                            return v
+                return arr if isinstance(arr, list) else []
         except urllib.error.HTTPError as e:
-            print(f"Groq ({g_model}) HTTP {e.code}:", e.read().decode("utf-8", errors="ignore"))
+            print(f"Groq HTTP {e.code}:", e.read().decode("utf-8", errors="ignore"))
         except Exception as e:
-            print(f"Groq ({g_model}) err:", e)
+            print("Groq err:", e)
 
     if GEMINI_KEY:
         payload = json.dumps({
@@ -199,22 +192,26 @@ def run():
     print(f"[UK] URL-uri deja in baza: {len(seen)}")
     raw_clients = []
 
-    for src_tag, sub, q in REDDIT_SEARCHES_UK:
-        try:
-            for src, link, txt in search_reddit_uk(src_tag, sub, q):
-                clean_u = link.split("?")[0].strip()
-                if not clean_u or clean_u in seen: continue
-                if any(b in txt.lower() for b in BLACKLIST_UK): continue
-                seen.add(clean_u)
-                raw_clients.append({"src": src, "url": clean_u, "text": txt, "phone": clean_uk_phone(txt)})
-        except Exception as e:
-            print(f"Reddit ({sub}) err:", e)
-        time.sleep(2.2)
+    for src_tag, q in random.sample(SEARCH_QUERIES_UK, min(6, len(SEARCH_QUERIES_UK))):
+        for fn_name, fn in [("GNews", search_gnews_uk), ("Bing", search_bing_uk)]:
+            try:
+                for src, link, txt in fn(q, src_tag):
+                    clean_u = link.split("?")[0].strip()
+                    if not clean_u or clean_u in seen: continue
+                    if any(b in txt.lower() for b in BLACKLIST_UK): continue
+                    seen.add(clean_u)
+                    raw_clients.append({"src": src, "url": clean_u, "text": txt, "phone": clean_uk_phone(txt)})
+            except Exception as e:
+                print(f"{fn_name} ({src_tag}) err:", e)
+            time.sleep(3.5)
 
-    uniq_c = raw_clients[:60]
-    print(f"[UK LONDON] Postari NOI Reddit UK pentru AI: {len(uniq_c)}")
-    for st in range(0, len(uniq_c), 30):
-        chunk = uniq_c[st:st + 30]
+    for sample in raw_clients[:3]:
+        print("Sample title:", sample["text"][:140])
+
+    uniq_c = raw_clients[:48]
+    print(f"[UK LONDON] Postari NOI pentru AI: {len(uniq_c)}")
+    for st in range(0, len(uniq_c), 12):
+        chunk = uniq_c[st:st + 12]
         matches = ask_ai_uk(chunk)
         print(f"[UK LONDON] AI matches: {len(matches)}")
         for res in matches:
@@ -227,7 +224,7 @@ def run():
                 if not res.get("phone") and orig["phone"]:
                     res["phone"] = orig["phone"]
                 send_to_supabase_uk(res, orig["url"], orig["src"])
-        time.sleep(10.0)
+        time.sleep(4.0)
 
 if __name__ == "__main__":
     run()
